@@ -32,6 +32,7 @@ const {
 
 const { authenticate }        = require('../middleware/authenticate');
 const { authenticatePatient } = require('../middleware/authenticatePatient');
+const { requireDoctor }       = require('../middleware/requireDoctor');
 
 const router = express.Router();
 
@@ -59,9 +60,10 @@ const inviteLimiter = isTest
 
 // ── Auth routes ───────────────────────────────────────────────────────────
 
-// Invite — doctor must be authenticated (req.user.role === 'doctor' implied
-// because only doctors have User accounts in the current model).
-router.post('/auth/invite',   authenticate, inviteLimiter,      issueInvite);
+// Invite — requires an authenticated doctor (role: 'doctor').
+// requireDoctor enforces the role explicitly; it does not rely on structural
+// assumptions about which user types can reach this endpoint.
+router.post('/auth/invite',   authenticate, requireDoctor, inviteLimiter, issueInvite);
 
 // Public registration with invite token
 router.post('/auth/register', patientAuthLimiter, register);

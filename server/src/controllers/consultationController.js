@@ -294,7 +294,7 @@ async function listConsultations(req, res) {
   try {
     const docs = await Consultation.find({ userId: req.user.id })
       .sort({ createdAt: -1 })
-      .select('_id transcript status note.patient note.chief_complaint createdAt approvedAt')
+      .select('_id status note.patient note.chief_complaint createdAt approvedAt')
       .lean();
 
     return res.json({ success: true, consultations: docs });
@@ -488,7 +488,7 @@ module.exports = {
 // status                           New correction starts as 'draft'
 // approvedAt                       New correction is not yet approved
 // approvedBy                       New correction is not yet approved
-// correctionOf                     Set to source._id (overrides any previous)
+// correctionOf                     Set to source._id (overrides any previous) 
 // supersededBy                     null — nothing has replaced this yet
 //
 // Optional override via request body

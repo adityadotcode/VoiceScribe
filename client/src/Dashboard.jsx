@@ -128,12 +128,13 @@ function Dashboard({ onOpen, onNewConsultation, refreshTrigger = 0 }) {
       // Status filter
       if (filter !== 'all' && c.status !== filter) return false
 
-      // Search filter — name, chief complaint, transcript
+      // Search filter — name, chief complaint only
+      // (transcript is not included in list responses — full transcript
+      // is available on individual consultation detail via GET /consultations/:id)
       if (q) {
         const name      = (c.note?.patient?.name      ?? '').toLowerCase()
         const complaint = (c.note?.chief_complaint    ?? '').toLowerCase()
-        const transcript = (c.transcript              ?? '').toLowerCase()
-        if (!name.includes(q) && !complaint.includes(q) && !transcript.includes(q)) {
+        if (!name.includes(q) && !complaint.includes(q)) {
           return false
         }
       }
@@ -183,7 +184,7 @@ function Dashboard({ onOpen, onNewConsultation, refreshTrigger = 0 }) {
             id="db-search"
             type="search"
             className="db-search-input"
-            placeholder="Patient name, complaint, or transcript…"
+            placeholder="Patient name or complaint…"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             aria-label="Search consultations"
