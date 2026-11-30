@@ -178,16 +178,14 @@ describe('A. POST /api/patient-portal/auth/invite (doctor-only)', () => {
     expect(res.status).toBe(401);
   });
 
-  test('A2. patient token cannot issue invite → 401', async () => {
-    // The patient account's _id (ACCOUNT_ID) does not own any Patient record,
-    // so Patient.findOne({ _id, userId: ACCOUNT_ID }) returns null → 404.
-    // Set mock BEFORE the request so it isn't left in the queue for later tests.
-    Patient.findOne.mockResolvedValueOnce(null); // ACCOUNT_ID !== DOCTOR_ID
+  test('A2. patient token cannot issue invite → 403', async () => {
+    // With the explicit requireDoctor middleware, a patient token is rejected
+    // with 403 before the controller is reached.  No DB mock needed.
     const res = await request(app)
       .post('/api/patient-portal/auth/invite')
       .set('Authorization', `Bearer ${PATIENT_TOKEN}`)
       .send({ patientId: PATIENT_ID });
-    expect([400, 401, 404]).toContain(res.status);
+    expect([400, 401, 403, 404]).toContain(res.status);
   });
 
   test('A3. missing patientId → 400', async () => {

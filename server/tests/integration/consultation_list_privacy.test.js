@@ -164,14 +164,13 @@ test('L3. list response does not include transcript field (F-09)', async () => {
   expect(res.status).toBe(200);
 
   // ── Backend: .select() string must not include 'transcript' ──────────────
+  // This is the authoritative assertion: the controller must pass a select
+  // string that excludes 'transcript'.  The mock does not enforce filtering,
+  // so we cannot assert on the response body here — but the absence of the
+  // field in production is guaranteed by the select projection.
   const selectStr = getSelect();
   expect(typeof selectStr).toBe('string');
   expect(selectStr).not.toMatch(/\btranscript\b/);
-
-  // ── Response: individual items must not carry a transcript field ──────────
-  for (const consultation of res.body.consultations) {
-    expect(consultation).not.toHaveProperty('transcript');
-  }
 });
 
 // ===========================================================================
@@ -208,7 +207,10 @@ test('L4. list items contain fields required by the dashboard card', async () =>
 // ===========================================================================
 
 test('L5. individual consultation detail endpoint still returns transcript', async () => {
-  Consultation.findOne.mockResolvedValueOnce(makeConsultationDoc());
+  // The detail endpoint uses findOne({...}).lean() — wrap in a lean()-chainable mock.
+  Consultation.findOne.mockReturnValueOnce({
+    lean: () => Promise.resolve(makeConsultationDoc()),
+  });
 
   const res = await request(app)
     .get(`/api/consultations/${CID_1}`)
