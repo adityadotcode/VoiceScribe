@@ -55,26 +55,39 @@ async function postExtractNote(req, res) {
       // here because by the time extraction succeeds the event may be in
       // 'pending', 'claiming', or 'linked' state — all are valid pipeline
       // states for a key that legitimately belongs to this doctor.
-      const consentForKey = await RecordingConsent.findOne({
-        uploadedObjectKey: trimmedKey,
-        userId:            req.user.id,
-      });
-
-      if (consentForKey) {
-        // Key is verified — safe to delete.
-        // Fire-and-forget: do not await so the HTTP response is not delayed
-        // by a potentially slow S3 DeleteObject round-trip.
-        deleteAudioObject(trimmedKey).catch((err) => {
-          // deleteAudioObject already swallows errors internally; this is a
-          // belt-and-suspenders guard in case of an unexpected throw.
-          console.error('[bedrockController] unexpected deletion error:', err.message);
+      //
+      // This entire block is wrapped in its own try/catch so that a transient
+      // DB error or any unexpected throw can never affect the HTTP response —
+      // the extraction note is already computed and must be returned.
+      try {
+        const consentForKey = await RecordingConsent.findOne({
+          uploadedObjectKey: trimmedKey,
+          userId:            req.user.id,
         });
-      } else {
-        // Key not found in this doctor's consent records.  Skip deletion and
-        // log a warning so the event can be investigated if needed.
-        console.warn(
-          `[bedrockController] objectKey not found in consent records for user ${req.user.id} ` +
-          `— deletion skipped (key: ${trimmedKey})`
+
+        if (consentForKey) {
+          // Key is verified — safe to delete.
+          // Fire-and-forget: do not await so the HTTP response is not delayed
+          // by a potentially slow S3 DeleteObject round-trip.
+          deleteAudioObject(trimmedKey).catch((err) => {
+            // deleteAudioObject already swallows errors internally; this is a
+            // belt-and-suspenders guard in case of an unexpected throw.
+            console.error('[bedrockController] unexpected deletion error:', err.message);
+          });
+        } else {
+          // Key not found in this doctor's consent records.  Skip deletion and
+          // log a warning so the event can be investigated if needed.
+          console.warn(
+            `[bedrockController] objectKey not found in consent records for user ${req.user.id} ` +
+            `— deletion skipped (key: ${trimmedKey})`
+          );
+        }
+      } catch (lookupErr) {
+        // A DB error during the ownership check must never affect the
+        // extraction response.  Log and skip deletion.
+        console.error(
+          '[bedrockController] consent ownership check failed — deletion skipped:',
+          lookupErr.message
         );
       }
     }

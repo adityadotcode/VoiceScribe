@@ -64,7 +64,12 @@ const { deleteAudioObject } = require('../../src/services/s3Service');
 
 let app;
 beforeAll(() => { app = require('../../src/app'); });
-beforeEach(() => jest.resetAllMocks());
+beforeEach(() => {
+  jest.resetAllMocks();
+  // deleteAudioObject must always return a Promise so .catch() is safe.
+  // resetAllMocks() clears the initial mockResolvedValue set at mock declaration time.
+  deleteAudioObject.mockResolvedValue(undefined);
+});
 
 // ---------------------------------------------------------------------------
 // Helpers
