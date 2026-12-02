@@ -54,6 +54,8 @@ const DETAIL_EXCLUDE = [
   'userId',
   'recordingConsentGivenAt',
   'recordingConsentConfirmedBy',
+  // doctorSnapshot is intentionally NOT excluded — patients see the
+  // doctor's professional details in the consultation detail view.
 ];
 
 // ---------------------------------------------------------------------------

@@ -2,6 +2,7 @@ const mongoose          = require('mongoose');
 const Consultation      = require('../models/Consultation');
 const Patient           = require('../models/Patient');
 const RecordingConsent  = require('../models/RecordingConsent');
+const { buildDoctorSnapshot } = require('./doctorProfileController');
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -230,6 +231,16 @@ async function createConsultation(req, res) {
     // ── Create the consultation ──────────────────────────────────────────
     let doc;
     try {
+      // ── Milestone 2: capture doctor profile snapshot at approval ──────
+      // If the consultation is being created with status='approved'
+      // (immediate approval flow), capture the doctor's current profile
+      // as an immutable snapshot.  Draft consultations do not get a
+      // snapshot — it is captured later when they are approved via PUT.
+      let doctorSnapshot = null;
+      if (status === 'approved') {
+        doctorSnapshot = await buildDoctorSnapshot(req.user.id);
+      }
+
       doc = await Consultation.create({
         userId:             req.user.id,
         patientId,
@@ -246,6 +257,8 @@ async function createConsultation(req, res) {
         // Consent fields copied from server-side event snapshot (server clock).
         recordingConsentGivenAt:     consentEventSnapshot ? consentEventSnapshot.givenAt  : null,
         recordingConsentConfirmedBy: consentEventSnapshot ? consentEventSnapshot.userId   : null,
+        // Milestone 2 — professional identity at the moment of approval.
+        doctorSnapshot: doctorSnapshot ?? undefined,
       });
     } catch (createErr) {
       // Step 3 failed.  Restore the event to 'pending' so the doctor can retry,
@@ -397,6 +410,17 @@ async function updateConsultation(req, res) {
       if (status === 'approved' && !existing.approvedAt) {
         existing.approvedAt = new Date();
         existing.approvedBy = req.user.id;
+
+        // ── Milestone 2: capture doctor profile snapshot at approval ──
+        // Only captured when the consultation transitions from draft to
+        // approved.  If a snapshot already exists (should not happen for
+        // a draft — but defensive), do not overwrite it.
+        if (!existing.doctorSnapshot) {
+          const snapshot = await buildDoctorSnapshot(req.user.id);
+          if (snapshot) {
+            existing.doctorSnapshot = snapshot;
+          }
+        }
       }
     }
 
