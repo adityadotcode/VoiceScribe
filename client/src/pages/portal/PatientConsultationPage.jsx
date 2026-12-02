@@ -72,6 +72,34 @@ function PillList({ label, items }) {
   );
 }
 
+// ── DoctorSnapshotSection — Milestone 2 ─────────────────────────────────
+// Displays the doctor's professional identity as captured at the moment
+// the consultation was approved.  Reads from consultation.doctorSnapshot
+// (the stored snapshot), NOT the doctor's current editable profile.
+// Old consultations without a snapshot simply omit this section — no
+// historical details are fabricated or back-filled.
+function DoctorSnapshotSection({ snapshot }) {
+  if (!snapshot || !snapshot.fullName) return null;
+
+  return (
+    <section className="portal-detail-card portal-doctor-card" aria-label="Doctor details">
+      <h2 className="portal-section-title">Your doctor</h2>
+      <dl className="portal-detail-grid">
+        <Field label="Name"          value={snapshot.fullName} />
+        <Field label="Qualifications" value={snapshot.qualifications} />
+        <Field label="Specialty"       value={snapshot.specialty} />
+        <Field label="Experience"     value={snapshot.yearsOfExperience != null ? `${snapshot.yearsOfExperience} years` : null} />
+        <Field label="Hospital / clinic" value={snapshot.hospitalClinicName} />
+        <Field label="Helpline"        value={snapshot.hospitalClinicHelpline} />
+      </dl>
+      <p className="portal-doctor-disclaimer">
+        Doctor details as recorded at the time this consultation was approved.
+        Self-reported qualifications are not independently verified.
+      </p>
+    </section>
+  );
+}
+
 export default function PatientConsultationPage() {
   const { id } = useParams();
   const { accessToken } = usePatientAuth();
@@ -203,6 +231,9 @@ export default function PatientConsultationPage() {
           <Field label="Approved"  value={fmtDateTime(c?.approvedAt)} />
         </dl>
       </section>
+
+      {/* Milestone 2 — doctor's professional identity as captured at approval */}
+      <DoctorSnapshotSection snapshot={c?.doctorSnapshot} />
 
       <section className="portal-detail-card" aria-label="Clinical note">
         <h2 className="portal-section-title">Clinical note</h2>

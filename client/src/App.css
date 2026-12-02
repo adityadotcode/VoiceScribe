@@ -5836,3 +5836,146 @@
   color: var(--red, #c0392b);
   margin: 0;
 }
+
+/* ============================================================
+   Milestone 1 — Doctor Profile page
+   Prefix: dpp-
+   ============================================================ */
+
+.dpp-page {
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 24px 20px 56px;
+  width: 100%;
+}
+.dpp-page-header {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 20px;
+}
+.dpp-page-title {
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--text-h);
+  margin: 0;
+}
+.dpp-loading {
+  font-size: 14px;
+  color: var(--text-sub);
+  text-align: center;
+  padding: 40px 0;
+}
+.dpp-error {
+  background: var(--red-bg, #fff0f0);
+  border: 1px solid var(--red-border, #f5c2c2);
+  color: var(--red, #c0392b);
+  border-radius: var(--radius-md);
+  padding: 12px 16px;
+  font-size: 14px;
+}
+.dpp-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  background: var(--brand-light);
+  border: 1px solid var(--brand-ring, #bfdbfe);
+  border-radius: var(--radius-md);
+  padding: 10px 14px;
+  font-size: 13px;
+  color: var(--text);
+  margin-bottom: 20px;
+}
+.dpp-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+.dpp-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 16px;
+}
+.dpp-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-sub);
+}
+.dpp-input {
+  font: inherit;
+  font-size: 14px;
+  color: var(--text-h);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 7px 10px;
+  transition: border-color 0.1s;
+}
+.dpp-input:focus {
+  outline: none;
+  border-color: var(--brand);
+  box-shadow: 0 0 0 2px var(--brand-ring, #bfdbfe);
+}
+.dpp-input.is-invalid {
+  border-color: var(--red, #c0392b);
+}
+.dpp-input:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+.dpp-field-error {
+  font-size: 12px;
+  color: var(--red, #c0392b);
+  margin: 0;
+}
+.dpp-save-error {
+  background: var(--red-bg, #fff0f0);
+  border: 1px solid var(--red-border, #f5c2c2);
+  color: var(--red, #c0392b);
+  border-radius: var(--radius-md);
+  padding: 10px 14px;
+  font-size: 13px;
+  margin-bottom: 14px;
+}
+.dpp-save-msg {
+  background: var(--green-bg);
+  border: 1px solid var(--green-border);
+  color: var(--green);
+  border-radius: var(--radius-md);
+  padding: 10px 14px;
+  font-size: 13px;
+  margin-bottom: 14px;
+}
+.dpp-actions {
+  margin-top: 8px;
+}
+.dpp-save-btn {
+  appearance: none;
+  background: var(--brand);
+  color: #fff;
+  border: none;
+  border-radius: var(--radius-md);
+  padding: 10px 24px;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.dpp-save-btn:hover:not(:disabled) { background: var(--brand-hover); }
+.dpp-save-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+
+/* ============================================================
+   Milestone 2 — Patient portal doctor snapshot card
+   ============================================================ */
+
+.portal-doctor-card {
+  border-left: 3px solid var(--brand);
+}
+.portal-doctor-disclaimer {
+  font-size: 11px;
+  color: var(--text-sub);
+  margin: 8px 0 0;
+  font-style: italic;
+}

@@ -16,6 +16,7 @@ import PatientProfilePage from './pages/PatientProfilePage.jsx'
 import NewConsultationPage from './pages/NewConsultationPage.jsx'
 import ConsultationDetailPage from './pages/ConsultationDetailPage.jsx'
 import ManualConsultationPage from './pages/ManualConsultationPage.jsx'
+import DoctorProfilePage from './pages/DoctorProfilePage.jsx'
 import PatientLoginPage from './pages/portal/PatientLoginPage.jsx'
 import PatientRegisterPage from './pages/portal/PatientRegisterPage.jsx'
 import PatientHistoryPage from './pages/portal/PatientHistoryPage.jsx'
@@ -95,6 +96,7 @@ function TopBar({ apiStatus }) {
         <Link to="/dashboard"         className="app-nav-link">Consultations</Link>
         <Link to="/consultation/new"  className="app-nav-link">New consultation</Link>
         <Link to="/patients"          className="app-nav-link">Patients</Link>
+        <Link to="/profile"           className="app-nav-link">Profile</Link>
       </nav>
       <div className="app-topbar-right">
         <button
@@ -580,6 +582,7 @@ export default function App() {
             <Route path="/patients"            element={<PatientListPage />} />
             <Route path="/patients/new"        element={<NewPatientPage />} />
             <Route path="/patients/:id"        element={<PatientProfilePage />} />
+            <Route path="/profile"             element={<DoctorProfilePage />} />
           </Route>
 
           {/* Patient portal — own auth provider and route guard */}

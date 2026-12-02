@@ -227,6 +227,43 @@ function drawDocumentHeader(doc, cursor, consultation, patient) {
   cursor.advance(2);
 }
 
+// ---------------------------------------------------------------------------
+// drawDoctorSnapshot — Milestone 2
+//
+// Renders the doctor's professional identity as captured at the moment
+// the consultation was approved.  Reads from consultation.doctorSnapshot
+// (the stored immutable snapshot), NOT the doctor's current profile.
+//
+// Older consultations without a snapshot silently omit this section —
+// no historical details are fabricated.
+// ---------------------------------------------------------------------------
+function drawDoctorSnapshot(doc, cursor, snapshot) {
+  if (!snapshot || !snapshot.fullName) return;
+
+  drawSectionHeading(doc, cursor, 'Doctor');
+
+  if (snapshot.fullName)              drawLabelValue(doc, cursor, 'Name', snapshot.fullName);
+  if (snapshot.qualifications)        drawLabelValue(doc, cursor, 'Qualifications', snapshot.qualifications);
+  if (snapshot.specialty)             drawLabelValue(doc, cursor, 'Specialty', snapshot.specialty);
+  if (snapshot.yearsOfExperience != null) drawLabelValue(doc, cursor, 'Experience', `${snapshot.yearsOfExperience} years`);
+  if (snapshot.hospitalClinicName)    drawLabelValue(doc, cursor, 'Hospital / clinic', snapshot.hospitalClinicName);
+  if (snapshot.hospitalClinicHelpline) drawLabelValue(doc, cursor, 'Helpline', snapshot.hospitalClinicHelpline);
+
+  // Small-print disclaimer — self-reported, not verified
+  cursor.ensureSpace(8);
+  doc.setFontSize(FONT_SMALL);
+  doc.setFont('helvetica', 'italic');
+  doc.setTextColor(...COLOR_MUTED);
+  doc.text(
+    'Doctor details as recorded at the time of approval. Self-reported qualifications are not independently verified.',
+    MARGIN,
+    cursor.getY(),
+  );
+  cursor.advance(4);
+
+  cursor.advance(2);
+}
+
 function drawClinicalNote(doc, cursor, note) {
   if (!note) return;
 
@@ -317,6 +354,7 @@ export function generateConsultationPdf(consultation, patient = null) {
   const cursor = makeCursor(doc);
 
   drawDocumentHeader(doc, cursor, consultation, patient);
+  drawDoctorSnapshot(doc, cursor, consultation.doctorSnapshot ?? null);
   drawClinicalNote(doc, cursor, consultation.note);
   drawFooter(doc);
 
@@ -326,4 +364,4 @@ export function generateConsultationPdf(consultation, patient = null) {
 }
 
 // Exported for testing without triggering a save
-export { buildFilename, drawDocumentHeader, drawClinicalNote };
+export { buildFilename, drawDocumentHeader, drawClinicalNote, drawDoctorSnapshot };
