@@ -26,6 +26,59 @@ const NoteSchema = new mongoose.Schema(
   { _id: false }
 );
 
+// ---------------------------------------------------------------------------
+// DoctorSnapshotSchema — Milestone 2
+//
+// An immutable snapshot of the doctor's professional profile captured at the
+// moment a consultation is approved.  Stored inline on the consultation —
+// NOT a reference to the doctor's current editable profile.
+//
+// Rationale: if the doctor later updates their profile (new hospital, new
+// specialty, additional qualifications), previously approved consultations
+// and their generated PDFs must not change.  The snapshot preserves the
+// professional identity exactly as it was at the time of approval.
+//
+// Older consultations approved before this feature have no doctorSnapshot.
+// They render without crashing — the snapshot section is simply omitted
+// in the patient portal and PDF.  Historical profile details are never
+// fabricated or back-filled.
+// ---------------------------------------------------------------------------
+const DoctorSnapshotSchema = new mongoose.Schema(
+  {
+    // Doctor's full name at time of approval
+    fullName: {
+      type:    String,
+      default: '',
+    },
+
+    qualifications: {
+      type:    String,
+      default: '',
+    },
+
+    specialty: {
+      type:    String,
+      default: '',
+    },
+
+    yearsOfExperience: {
+      type:    Number,
+      default: null,
+    },
+
+    hospitalClinicName: {
+      type:    String,
+      default: '',
+    },
+
+    hospitalClinicHelpline: {
+      type:    String,
+      default: '',
+    },
+  },
+  { _id: false }
+);
+
 const ConsultationSchema = new mongoose.Schema(
   {
     // ── Phase 1A — user ownership ─────────────────────────────────────────
@@ -166,6 +219,17 @@ const ConsultationSchema = new mongoose.Schema(
     recordingConsentConfirmedBy: {
       type:    mongoose.Schema.Types.ObjectId,
       ref:     'User',
+      default: null,
+    },
+
+    // ── Milestone 2 — Doctor professional identity snapshot ─────────────────
+    // Captured from the doctor's User.doctorProfile at the moment the
+    // consultation is approved.  Immutable after approval — subsequent
+    // profile edits never modify existing consultations.
+    // Null on drafts (captured only at approval), on V1 documents, and on
+    // consultations approved before this feature was introduced.
+    doctorSnapshot: {
+      type:    DoctorSnapshotSchema,
       default: null,
     },
   },

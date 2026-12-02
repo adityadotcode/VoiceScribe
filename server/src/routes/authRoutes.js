@@ -1,6 +1,7 @@
 const express   = require('express');
 const rateLimit = require('express-rate-limit');
 const { register, login, refresh, logout, me } = require('../controllers/authController');
+const { getProfile, updateProfile } = require('../controllers/doctorProfileController');
 const { authenticate } = require('../middleware/authenticate');
 
 const router = express.Router();
@@ -41,5 +42,11 @@ router.post('/refresh',  refreshLimiter, refresh);
 // ── Authenticated routes ──────────────────────────────────────────────────
 router.post('/logout', authenticate, logout);
 router.get( '/me',     authenticate, me);
+
+// ── Doctor profile (Milestone 1) ─────────────────────────────────────────
+// Both endpoints operate on the authenticated user only — there is no
+// route parameter that can target another doctor's profile.
+router.get( '/profile', authenticate, getProfile);
+router.put( '/profile', authenticate, updateProfile);
 
 module.exports = router;
