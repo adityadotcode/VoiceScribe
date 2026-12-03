@@ -72,13 +72,41 @@ jest.mock('../../src/models/Consultation', () => ({
 }));
 const Consultation = require('../../src/models/Consultation');
 
+// User model mock — required because buildDoctorSnapshot (Milestone 2) calls
+// User.findById when a consultation is approved.  Return a minimal doctor
+// user so the snapshot is captured without hanging on a real DB connection.
+jest.mock('../../src/models/User', () => ({
+  findById:          jest.fn(),
+  findOne:           jest.fn(),
+  findByIdAndUpdate: jest.fn().mockResolvedValue(true),
+  create:            jest.fn(),
+}));
+const User = require('../../src/models/User');
+
 // ---------------------------------------------------------------------------
 // App + helpers
 // ---------------------------------------------------------------------------
 
 let app;
 beforeAll(() => { app = require('../../src/app'); });
-beforeEach(() => jest.clearAllMocks());
+beforeEach(() => {
+  jest.clearAllMocks();
+  // buildDoctorSnapshot (Milestone 2) calls User.findById when a consultation
+  // is approved.  Return a minimal doctor user so approval tests don't hang.
+  User.findById.mockResolvedValue({
+    _id:          { toString: () => 'aaaaaaaaaaaaaaaaaaaaaaaa' },
+    displayName:  'Dr. Test',
+    isActive:     true,
+    doctorProfile: {
+      fullName:               'Dr. Test',
+      qualifications:          '',
+      specialty:               '',
+      yearsOfExperience:       null,
+      hospitalClinicName:      '',
+      hospitalClinicHelpline: '',
+    },
+  });
+});
 
 function makeToken(userId, email = 'doc@example.com', role = 'doctor') {
   const jwt = require('jsonwebtoken');

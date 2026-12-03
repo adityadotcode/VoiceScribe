@@ -42,6 +42,9 @@ const VALID_PROFILE_FIELDS = new Set([
 // Helpers
 // ---------------------------------------------------------------------------
 
+/** Trim a string value; return undefined for non-strings. */
+const str = (v) => (typeof v === 'string' ? v.trim() : undefined);
+
 /**
  * Build a safe, plain-object representation of the doctor profile for the
  * response.  Never returns the raw subdocument (which is a Mongoose object).
@@ -73,8 +76,6 @@ function safeProfile(user) {
 function parseProfileBody(body, existingUser) {
   const errors = [];
   const fields = {};
-
-  const str = (v) => (typeof v === 'string' ? v.trim() : undefined);
 
   // ── fullName ─────────────────────────────────────────────────────────
   const fullName = str(body.fullName);
@@ -236,20 +237,30 @@ async function updateProfile(req, res) {
 // If the doctor has no completed profile fields, returns an object with
 // displayName and empty strings — the snapshot is still stored so the
 // consultation records "who approved this" even without a full profile.
+//
+// If the User cannot be loaded (DB error, missing user), returns null
+// safely — a missing snapshot is handled gracefully in the portal and PDF.
+// This ensures that approval never fails due to a profile-snapshot error.
 // ---------------------------------------------------------------------------
 async function buildDoctorSnapshot(userId) {
-  const user = await User.findById(userId);
-  if (!user) return null;
+  try {
+    const user = await User.findById(userId);
+    if (!user) return null;
 
-  const p = user.doctorProfile ?? {};
-  return {
-    fullName:               p.fullName || user.displayName || '',
-    qualifications:          p.qualifications          ?? '',
-    specialty:               p.specialty               ?? '',
-    yearsOfExperience:       p.yearsOfExperience       ?? null,
-    hospitalClinicName:      p.hospitalClinicName      ?? '',
-    hospitalClinicHelpline:  p.hospitalClinicHelpline  ?? '',
-  };
+    const p = user.doctorProfile ?? {};
+    return {
+      fullName:               p.fullName || user.displayName || '',
+      qualifications:          p.qualifications          ?? '',
+      specialty:               p.specialty               ?? '',
+      yearsOfExperience:       p.yearsOfExperience       ?? null,
+      hospitalClinicName:      p.hospitalClinicName      ?? '',
+      hospitalClinicHelpline:  p.hospitalClinicHelpline  ?? '',
+    };
+  } catch (err) {
+    // Log but never let a snapshot error block the approval workflow.
+    console.error('[doctorProfileController] buildDoctorSnapshot failed:', err.message);
+    return null;
+  }
 }
 
 module.exports = { getProfile, updateProfile, buildDoctorSnapshot, safeProfile };
