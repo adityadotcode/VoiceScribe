@@ -82,7 +82,7 @@ function DoctorSnapshotSection({ snapshot }) {
   if (!snapshot || !snapshot.fullName) return null;
 
   return (
-    <section className="portal-detail-card portal-doctor-card" aria-label="Doctor details">
+    <section className="portal-detail-card portal-doctor-card" aria-label="Your doctor">
       <h2 className="portal-section-title">Your doctor</h2>
       <dl className="portal-detail-grid">
         <Field label="Name"          value={snapshot.fullName} />
