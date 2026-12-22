@@ -72,12 +72,18 @@ function PillList({ label, items }) {
   );
 }
 
-// ── DoctorSnapshotSection — Milestone 2 ─────────────────────────────────
+// ── DoctorSnapshotSection — Milestone 2 + address/education enhancements ──
 // Displays the doctor's professional identity as captured at the moment
 // the consultation was approved.  Reads from consultation.doctorSnapshot
 // (the stored snapshot), NOT the doctor's current editable profile.
 // Old consultations without a snapshot simply omit this section — no
 // historical details are fabricated or back-filled.
+//
+// New fields rendered:
+//   educationInstitution  — institution(s) where the doctor studied
+//   clinicAddress         — free-text address (may have been auto-filled
+//                           from Google Maps or typed manually)
+//   clinicAddressMapUrl   — link to the exact map location, when available
 function DoctorSnapshotSection({ snapshot }) {
   if (!snapshot || !snapshot.fullName) return null;
 
@@ -85,16 +91,33 @@ function DoctorSnapshotSection({ snapshot }) {
     <section className="portal-detail-card portal-doctor-card" aria-label="Your doctor">
       <h2 className="portal-section-title">Your doctor</h2>
       <dl className="portal-detail-grid">
-        <Field label="Name"          value={snapshot.fullName} />
-        <Field label="Qualifications" value={snapshot.qualifications} />
-        <Field label="Specialty"       value={snapshot.specialty} />
-        <Field label="Experience"     value={snapshot.yearsOfExperience != null ? `${snapshot.yearsOfExperience} years` : null} />
-        <Field label="Hospital / clinic" value={snapshot.hospitalClinicName} />
-        <Field label="Helpline"        value={snapshot.hospitalClinicHelpline} />
+        <Field label="Name"               value={snapshot.fullName} />
+        <Field label="Qualifications"      value={snapshot.qualifications} />
+        <Field label="Education"           value={snapshot.educationInstitution} />
+        <Field label="Specialty"           value={snapshot.specialty} />
+        <Field label="Experience"          value={snapshot.yearsOfExperience != null ? `${snapshot.yearsOfExperience} years` : null} />
+        <Field label="Hospital / clinic"   value={snapshot.hospitalClinicName} />
+        <Field label="Helpline"            value={snapshot.hospitalClinicHelpline} />
+        <Field label="Address"             value={snapshot.clinicAddress} />
       </dl>
+
+      {/* Map link — only shown when coordinates were captured at approval */}
+      {snapshot.clinicAddressMapUrl && (
+        <div className="portal-doctor-map-link">
+          <a
+            href={snapshot.clinicAddressMapUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="View clinic location on Google Maps"
+          >
+            📍 View clinic location on Google Maps ↗
+          </a>
+        </div>
+      )}
+
       <p className="portal-doctor-disclaimer">
         Doctor details as recorded at the time this consultation was approved.
-        Self-reported qualifications are not independently verified.
+        Self-reported qualifications and credentials are not independently verified.
       </p>
     </section>
   );

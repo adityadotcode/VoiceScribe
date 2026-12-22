@@ -75,6 +75,40 @@ const DoctorSnapshotSchema = new mongoose.Schema(
       type:    String,
       default: '',
     },
+
+    // ── New snapshot fields (address / education) — captured at approval ──
+
+    // Education institution(s) as entered by the doctor at approval time.
+    educationInstitution: {
+      type:    String,
+      default: '',
+    },
+
+    // Free-text clinic address as it appeared on the doctor's profile at
+    // approval time.  The doctor may have typed it manually or populated it
+    // from the Google Maps picker and then edited it.
+    clinicAddress: {
+      type:    String,
+      default: '',
+    },
+
+    // Map coordinates saved when the doctor used the Google Maps picker.
+    // Null when no location was selected.
+    clinicAddressLat: {
+      type:    Number,
+      default: null,
+    },
+    clinicAddressLng: {
+      type:    Number,
+      default: null,
+    },
+
+    // Google Maps URL derived from the saved coordinates.
+    // Null when no coordinates were stored.
+    clinicAddressMapUrl: {
+      type:    String,
+      default: null,
+    },
   },
   { _id: false }
 );

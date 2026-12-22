@@ -53,6 +53,55 @@ const DoctorProfileSchema = new mongoose.Schema(
       trim:    true,
       // Phone/helpline number for the hospital or clinic
     },
+
+    // ── New fields (address / education) ──────────────────────────────────
+
+    // The institution(s) from which the doctor obtained their medical education.
+    // Self-reported — not independently verified.
+    educationInstitution: {
+      type:    String,
+      default: '',
+      trim:    true,
+    },
+
+    // Free-text clinic/hospital address. The doctor may enter this manually
+    // OR populate it via the Google Maps picker, then edit it freely.
+    // Address text and map coordinates are independent: editing the text
+    // after a map selection does NOT change the saved coordinates.
+    clinicAddress: {
+      type:    String,
+      default: '',
+      trim:    true,
+    },
+
+    // Latitude saved when the doctor selects a point on the Google Maps picker.
+    // Null when no map location has been selected or after the doctor clears
+    // the selection.  Validated: -90..90.
+    clinicAddressLat: {
+      type:    Number,
+      default: null,
+      min:     [-90,  'Latitude must be between -90 and 90.'],
+      max:     [90,   'Latitude must be between -90 and 90.'],
+    },
+
+    // Longitude saved alongside clinicAddressLat.
+    // Null when no map location is selected.  Validated: -180..180.
+    clinicAddressLng: {
+      type:    Number,
+      default: null,
+      min:     [-180, 'Longitude must be between -180 and 180.'],
+      max:     [180,  'Longitude must be between -180 and 180.'],
+    },
+
+    // Google Maps URL pointing to the exact selected coordinates.
+    // Format: https://www.google.com/maps?q=<lat>,<lng>
+    // Derived from the saved lat/lng — stored so the patient portal and PDF
+    // can link directly to the map without recomputing.
+    // Null when no coordinates are stored.
+    clinicAddressMapUrl: {
+      type:    String,
+      default: null,
+    },
   },
   { _id: false }
 );

@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * doctorProfileController — Milestone 1
+ * doctorProfileController — Milestone 1 + address/education enhancements
  *
  * GET  /api/auth/profile   — returns the authenticated doctor's profile
  * PUT  /api/auth/profile   — updates the authenticated doctor's profile
@@ -16,27 +16,34 @@
  * other workflow.  The endpoints return the profile shape with empty
  * strings / null for unset fields — never an error.
  *
- * Self-entered qualifications and experience are NOT verified credentials.
- * They are stored as the doctor's own attestation and displayed with a
- * disclaimer in patient-facing views.
+ * Self-entered qualifications, experience, and education are NOT verified
+ * credentials. They are stored as the doctor's own attestation and
+ * displayed with a disclaimer in patient-facing views.
+ *
+ * Address fields:
+ *   clinicAddress      — free-text; may be typed manually OR populated from
+ *                        the Google Maps picker and then edited by the doctor.
+ *   clinicAddressLat   — latitude saved when the doctor pins a location on
+ *                        the map.  Null until a location is selected; cleared
+ *                        to null when the doctor removes the map selection.
+ *   clinicAddressLng   — longitude, same lifecycle as clinicAddressLat.
+ *   clinicAddressMapUrl— Google Maps URL derived from lat/lng and stored
+ *                        for use in the patient portal and PDF.
+ *
+ * Address text and coordinates are independent: editing clinicAddress after
+ * a map selection does NOT clear the saved coordinates.  Sending
+ * clinicAddressLat: null and clinicAddressLng: null explicitly clears both
+ * coordinates and the map URL.
  */
 
-const mongoose = require('mongoose');
-const User     = require('../models/User');
+const User = require('../models/User');
 
 // ---------------------------------------------------------------------------
 // Validation constants
 // ---------------------------------------------------------------------------
 
-const MAX_STRING = 200;
-
-const VALID_PROFILE_FIELDS = new Set([
-  'fullName',
-  'qualifications',
-  'specialty',
-  'hospitalClinicName',
-  'hospitalClinicHelpline',
-]);
+const MAX_STRING  = 200;
+const MAX_ADDRESS = 500;   // addresses may be longer than other profile fields
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -44,6 +51,15 @@ const VALID_PROFILE_FIELDS = new Set([
 
 /** Trim a string value; return undefined for non-strings. */
 const str = (v) => (typeof v === 'string' ? v.trim() : undefined);
+
+/**
+ * Build a canonical Google Maps URL from lat/lng coordinates.
+ * Returns null if either coordinate is null/undefined.
+ */
+function buildMapUrl(lat, lng) {
+  if (lat == null || lng == null) return null;
+  return `https://www.google.com/maps?q=${lat},${lng}`;
+}
 
 /**
  * Build a safe, plain-object representation of the doctor profile for the
@@ -58,6 +74,11 @@ function safeProfile(user) {
     yearsOfExperience:       p.yearsOfExperience       ?? null,
     hospitalClinicName:      p.hospitalClinicName      ?? '',
     hospitalClinicHelpline:  p.hospitalClinicHelpline  ?? '',
+    educationInstitution:    p.educationInstitution    ?? '',
+    clinicAddress:           p.clinicAddress           ?? '',
+    clinicAddressLat:        p.clinicAddressLat        ?? null,
+    clinicAddressLng:        p.clinicAddressLng        ?? null,
+    clinicAddressMapUrl:     p.clinicAddressMapUrl     ?? null,
   };
 }
 
@@ -66,12 +87,21 @@ function safeProfile(user) {
  * Returns { errors, fields }.
  *
  * Rules:
- *   - fullName: optional; 1-200 chars; if provided, also synced to
- *     user.displayName (single source of truth for the doctor's name).
- *     Falls back to user.displayName if not provided.
- *   - qualifications, specialty, hospitalClinicName, hospitalClinicHelpline:
- *     optional strings; 0-200 chars; trimmed.
- *   - yearsOfExperience: optional; integer 0-70; null if absent.
+ *   fullName            — optional; 1-200 chars; also synced to user.displayName.
+ *   qualifications      — optional string; 0-200 chars; trimmed.
+ *   specialty           — optional string; 0-200 chars; trimmed.
+ *   yearsOfExperience   — optional; integer 0-70; null if absent.
+ *   hospitalClinicName  — optional string; 0-200 chars; trimmed.
+ *   hospitalClinicHelpline — optional string; sanitised to phone-safe chars.
+ *   educationInstitution— optional string; 0-200 chars; trimmed.
+ *   clinicAddress       — optional string; 0-500 chars; trimmed; newlines allowed.
+ *   clinicAddressLat    — optional number; -90 to 90; null to clear.
+ *   clinicAddressLng    — optional number; -180 to 180; null to clear.
+ *   clinicAddressMapUrl — derived from lat/lng; never accepted from the client.
+ *
+ * lat/lng atomicity rule: if one coordinate is provided both must be provided
+ * (and both finite). Sending one but not the other is a 400 error.
+ * Sending both as null clears the coordinates and the map URL.
  */
 function parseProfileBody(body, existingUser) {
   const errors = [];
@@ -81,9 +111,6 @@ function parseProfileBody(body, existingUser) {
   const fullName = str(body.fullName);
   if (fullName !== undefined) {
     if (fullName.length === 0) {
-      // Empty means "keep the existing displayName"
-      // (the doctor may have cleared the profile field but the account
-      //  name is still required for the User model).
       fields.fullName = existingUser.displayName;
     } else if (fullName.length > MAX_STRING) {
       errors.push(`Full name must be ${MAX_STRING} characters or less.`);
@@ -134,17 +161,88 @@ function parseProfileBody(body, existingUser) {
     }
   }
 
-  // ── hospitalClinicHelpline ─────────────────────────────────────────────
+  // ── hospitalClinicHelpline ────────────────────────────────────────────
   const helpline = str(body.hospitalClinicHelpline);
   if (helpline !== undefined) {
     if (helpline.length > MAX_STRING) {
       errors.push(`Hospital/clinic helpline must be ${MAX_STRING} characters or less.`);
     } else {
-      // Basic sanitisation: allow digits, +, -, spaces, (, ), and common
-      // separators.  Strip anything else to prevent injection.
+      // Basic sanitisation: allow digits, +, -, spaces, (, ), and common separators.
       fields.hospitalClinicHelpline = helpline.replace(/[^\d+\-() ]/g, '');
     }
   }
+
+  // ── educationInstitution ───────────────────────────────────────────────
+  const eduInst = str(body.educationInstitution);
+  if (eduInst !== undefined) {
+    if (eduInst.length > MAX_STRING) {
+      errors.push(`Education institution must be ${MAX_STRING} characters or less.`);
+    } else {
+      fields.educationInstitution = eduInst;
+    }
+  }
+
+  // ── clinicAddress ─────────────────────────────────────────────────────
+  // Accepts multi-line text so we do NOT use str() (which trims).
+  // We only strip leading/trailing whitespace from the whole string.
+  if (body.clinicAddress !== undefined) {
+    const addr = typeof body.clinicAddress === 'string'
+      ? body.clinicAddress.trim()
+      : '';
+    if (addr.length > MAX_ADDRESS) {
+      errors.push(`Clinic address must be ${MAX_ADDRESS} characters or less.`);
+    } else {
+      fields.clinicAddress = addr;
+    }
+  }
+
+  // ── clinicAddressLat / clinicAddressLng ───────────────────────────────
+  // Atomicity: both must be provided together (or both null to clear).
+  const latProvided = body.clinicAddressLat !== undefined;
+  const lngProvided = body.clinicAddressLng !== undefined;
+
+  if (latProvided || lngProvided) {
+    const latVal = body.clinicAddressLat;
+    const lngVal = body.clinicAddressLng;
+
+    // Both null → clear coordinates
+    if (latVal === null && lngVal === null) {
+      fields.clinicAddressLat    = null;
+      fields.clinicAddressLng    = null;
+      fields.clinicAddressMapUrl = null;
+    } else if (latVal === null || lngVal === null) {
+      // One null, one provided — invalid
+      errors.push('Both clinicAddressLat and clinicAddressLng must be provided together, or both set to null to clear.');
+    } else {
+      // Both provided as numbers
+      if (!latProvided || !lngProvided) {
+        errors.push('Both clinicAddressLat and clinicAddressLng must be provided together.');
+      } else {
+        const lat = Number(latVal);
+        const lng = Number(lngVal);
+
+        if (!isFinite(lat) || lat < -90 || lat > 90) {
+          errors.push('clinicAddressLat must be a number between -90 and 90.');
+        }
+        if (!isFinite(lng) || lng < -180 || lng > 180) {
+          errors.push('clinicAddressLng must be a number between -180 and 180.');
+        }
+
+        if (errors.length === 0 || !errors.some(e => e.includes('clinicAddress'))) {
+          // Only assign if the coordinate errors were not added
+          if (isFinite(lat) && lat >= -90 && lat <= 90 &&
+              isFinite(lng) && lng >= -180 && lng <= 180) {
+            fields.clinicAddressLat    = lat;
+            fields.clinicAddressLng    = lng;
+            fields.clinicAddressMapUrl = buildMapUrl(lat, lng);
+          }
+        }
+      }
+    }
+  }
+
+  // clinicAddressMapUrl is NEVER accepted from the client — always derived.
+  // Any client-supplied value is silently ignored.
 
   return { errors, fields };
 }
@@ -160,10 +258,8 @@ async function getProfile(req, res) {
     }
 
     return res.json({
-      success: true,
-      profile: safeProfile(user),
-      // displayName is the account-level name; the profile's fullName
-      // is kept in sync with it by the PUT handler.
+      success:     true,
+      profile:     safeProfile(user),
       displayName: user.displayName,
     });
   } catch (err) {
@@ -176,11 +272,10 @@ async function getProfile(req, res) {
 // PUT /api/auth/profile
 // ---------------------------------------------------------------------------
 async function updateProfile(req, res) {
-  // ── 1. Validate input ─────────────────────────────────────────────────
-  const { errors, fields } = parseProfileBody(req.body ?? {}, { displayName: '' });
-
-  if (errors.length) {
-    return res.status(400).json({ success: false, message: errors.join(' ') });
+  // ── 1. Pre-validate without the existing user (catches obvious errors) ──
+  const { errors: preErrors } = parseProfileBody(req.body ?? {}, { displayName: '' });
+  if (preErrors.length) {
+    return res.status(400).json({ success: false, message: preErrors.join(' ') });
   }
 
   try {
@@ -190,25 +285,22 @@ async function updateProfile(req, res) {
       return res.status(401).json({ success: false, message: 'Authentication required.' });
     }
 
-    // ── 3. Re-validate fullName now that we have the existing user ────────
-    const { errors: reErrors, fields: reFields } = parseProfileBody(req.body ?? {}, user);
-    if (reErrors.length) {
-      return res.status(400).json({ success: false, message: reErrors.join(' ') });
+    // ── 3. Re-validate now that we have the existing user ─────────────────
+    const { errors, fields } = parseProfileBody(req.body ?? {}, user);
+    if (errors.length) {
+      return res.status(400).json({ success: false, message: errors.join(' ') });
     }
 
     // ── 4. Apply updates ─────────────────────────────────────────────────
-    // Initialise the subdocument if it doesn't exist yet.
     if (!user.doctorProfile) {
       user.doctorProfile = {};
     }
 
-    // Apply each provided field to the subdocument.
-    for (const [key, value] of Object.entries(reFields)) {
+    for (const [key, value] of Object.entries(fields)) {
       user.doctorProfile[key] = value;
     }
 
     // Sync fullName → displayName (single source of truth for the name).
-    // If fullName was provided and is non-empty, update displayName.
     const fullName = str(req.body?.fullName);
     if (fullName && fullName.length > 0 && fullName.length <= MAX_STRING) {
       user.displayName = fullName;
@@ -217,8 +309,8 @@ async function updateProfile(req, res) {
     await user.save();
 
     return res.json({
-      success: true,
-      profile: safeProfile(user),
+      success:     true,
+      profile:     safeProfile(user),
       displayName: user.displayName,
     });
   } catch (err) {
@@ -228,19 +320,15 @@ async function updateProfile(req, res) {
 }
 
 // ---------------------------------------------------------------------------
-// buildDoctorSnapshot — Milestone 2 helper
+// buildDoctorSnapshot — captures profile at consultation approval time
 //
-// Reads the doctor's current profile from the User document and returns a
-// plain-object snapshot suitable for embedding on a consultation at the
-// moment of approval.  Used by consultationController.
+// Returns a plain object for embedding on a Consultation document.
+// All new fields (educationInstitution, clinicAddress, coordinates, mapUrl)
+// are included.  Old consultations approved before these fields existed
+// will have null/empty for them — handled gracefully in the portal and PDF.
 //
-// If the doctor has no completed profile fields, returns an object with
-// displayName and empty strings — the snapshot is still stored so the
-// consultation records "who approved this" even without a full profile.
-//
-// If the User cannot be loaded (DB error, missing user), returns null
-// safely — a missing snapshot is handled gracefully in the portal and PDF.
-// This ensures that approval never fails due to a profile-snapshot error.
+// Returns null if the user cannot be loaded (DB error, missing user).
+// Approval must never fail due to a snapshot error.
 // ---------------------------------------------------------------------------
 async function buildDoctorSnapshot(userId) {
   try {
@@ -255,9 +343,13 @@ async function buildDoctorSnapshot(userId) {
       yearsOfExperience:       p.yearsOfExperience       ?? null,
       hospitalClinicName:      p.hospitalClinicName      ?? '',
       hospitalClinicHelpline:  p.hospitalClinicHelpline  ?? '',
+      educationInstitution:    p.educationInstitution    ?? '',
+      clinicAddress:           p.clinicAddress           ?? '',
+      clinicAddressLat:        p.clinicAddressLat        ?? null,
+      clinicAddressLng:        p.clinicAddressLng        ?? null,
+      clinicAddressMapUrl:     p.clinicAddressMapUrl     ?? null,
     };
   } catch (err) {
-    // Log but never let a snapshot error block the approval workflow.
     console.error('[doctorProfileController] buildDoctorSnapshot failed:', err.message);
     return null;
   }
