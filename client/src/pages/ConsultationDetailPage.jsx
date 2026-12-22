@@ -399,6 +399,44 @@ function CorrectionApprovalPanel({ consultationId, note, onSuccess }) {
   const [panelState, setPanelState] = useState('idle'); // idle | confirming | approving | error
   const [errorMsg,   setErrorMsg]   = useState('');
 
+  // ── Lab tests resolution (Prompt 2 approval gate) ───────────────────────
+  // A correction created from a LEGACY consultation carries
+  // lab_tests_recommended: [] and lab_tests_not_applicable: null.  The
+  // backend approval gate rejects that unresolved state, so the panel must
+  // let the doctor resolve the section here before approving.  Values are
+  // seeded from the stored correction note — never from the live profile —
+  // and forwarded with the approval PUT exactly like the review screen does.
+  const [labTestsText, setLabTestsText] = useState(() =>
+    Array.isArray(note?.lab_tests_recommended)
+      ? note.lab_tests_recommended.join(', ')
+      : ''
+  );
+  const [labNotApplicable, setLabNotApplicable] = useState(() =>
+    note?.lab_tests_not_applicable === true
+  );
+
+  const labTestList = labTestsText
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const labResolved = labNotApplicable || labTestList.length > 0;
+
+  function handleLabNotApplicableToggle(e) {
+    const checked = e.target.checked;
+    setLabNotApplicable(checked);
+    // Mutual exclusion: selecting N/A clears the test list.
+    if (checked) setLabTestsText('');
+  }
+
+  /** Note payload carrying the doctor-resolved lab tests section. */
+  function buildApprovalNote() {
+    return {
+      ...note,
+      lab_tests_recommended:    labNotApplicable ? [] : labTestList,
+      lab_tests_not_applicable: labNotApplicable ? true : null,
+    };
+  }
+
   function handleRequestApprove() {
     setPanelState('confirming');
     setErrorMsg('');
@@ -413,7 +451,7 @@ function CorrectionApprovalPanel({ consultationId, note, onSuccess }) {
     setPanelState('approving');
     setErrorMsg('');
     try {
-      const data = await apiApproveConsultation(consultationId, note);
+      const data = await apiApproveConsultation(consultationId, buildApprovalNote());
       if (!data.success) {
         // 409 "already approved" is handled gracefully — treat as success so
         // the parent re-fetches and shows the approved state.
@@ -438,10 +476,51 @@ function CorrectionApprovalPanel({ consultationId, note, onSuccess }) {
         <p className="cd-approval-hint">
           Review the corrected note above, then approve to make it the effective version of this encounter.
         </p>
+
+        {/* Lab tests resolution — required by the approval gate */}
+        <div className="cd-cf-field">
+          <label htmlFor="cap-lab-tests" className="cd-cf-label">
+            Lab tests recommended <span className="cd-cf-hint">(comma-separated)</span>
+          </label>
+          <input
+            id="cap-lab-tests"
+            type="text"
+            className="cd-cf-input"
+            value={labTestsText}
+            onChange={(e) => {
+              setLabTestsText(e.target.value);
+              // Adding tests implicitly deselects Not applicable.
+              if (labNotApplicable) setLabNotApplicable(false);
+            }}
+            placeholder="e.g. CBC, urine analysis, chest X-ray"
+            aria-label="Lab tests recommended"
+          />
+        </div>
+        <div className="cd-cf-field">
+          <label className="cd-cf-label cd-cf-label--checkbox">
+            <input
+              type="checkbox"
+              className="cd-cf-checkbox"
+              checked={labNotApplicable}
+              onChange={handleLabNotApplicableToggle}
+              aria-label="Not applicable — no lab tests recommended"
+            />
+            <span>Not applicable — no lab tests recommended</span>
+          </label>
+        </div>
+        {!labResolved && (
+          <p className="cd-cf-error" role="alert">
+            Resolve the lab tests section before approving: add at least one
+            recommended test or select &quot;Not applicable&quot;.
+          </p>
+        )}
+
         <button
           type="button"
           className="cd-approve-btn"
           onClick={handleRequestApprove}
+          disabled={!labResolved}
+          title={!labResolved ? 'Resolve the lab tests section to enable approval.' : undefined}
         >
           ✅ Approve correction
         </button>

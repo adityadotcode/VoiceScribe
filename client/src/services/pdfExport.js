@@ -147,11 +147,21 @@ function drawWatermark(doc, text) {
   });
 }
 
-/** Watermark text source: snapshot clinic name, else snapshot doctor name. */
+/**
+ * Watermark text source: the snapshot clinic/hospital name ONLY.
+ *
+ * Audit correction: the earlier implementation fell back to the snapshot
+ * doctor name when no clinic name existed.  The watermark requirement is
+ * specifically the clinic/hospital name — substituting the doctor's name
+ * would mislabel the document's institutional branding.  Legacy snapshots
+ * without a clinic name therefore produce NO watermark at all (nothing is
+ * invented, and the doctor's live profile is never consulted).
+ */
 function resolveWatermarkText(snapshot) {
   if (!snapshot) return null;
-  if (snapshot.hospitalClinicName) return snapshot.hospitalClinicName;
-  if (snapshot.fullName) return snapshot.fullName;
+  if (snapshot.hospitalClinicName && String(snapshot.hospitalClinicName).trim()) {
+    return snapshot.hospitalClinicName;
+  }
   return null;
 }
 

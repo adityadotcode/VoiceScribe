@@ -536,6 +536,24 @@ describe('H. Clinic header, watermark, and Maps hyperlink', () => {
     // No clinic-name watermark either — nothing was invented
     expect(watermarkCalls('City Heart Clinic')).toHaveLength(0);
   });
+
+  test('H9. doctor name is never used as the watermark when the clinic name is absent', () => {
+    renderWithSnapshot(makeSnapshot({ hospitalClinicName: '' }));
+    // No watermark of ANY text is drawn (angle-45 calls are the watermark)
+    const anyWatermark = textCalls.filter((args) => args[3] && args[3].angle === 45);
+    expect(anyWatermark).toHaveLength(0);
+    // The doctor name still appears — but only as sign-off content
+    expect(watermarkCalls('Dr. Alice Smith')).toHaveLength(0);
+    expect(contentText()).toContain('Dr. Alice Smith');
+  });
+
+  test('H10. clinic-name watermark remains present on every page when the name exists', () => {
+    renderWithSnapshot(makeSnapshot());
+    const calls = watermarkCalls('City Heart Clinic');
+    expect(calls.length).toBeGreaterThanOrEqual(1);
+    // Non-watermark text never carries the angle option
+    expect(textCalls.filter((args) => args[3] && args[3].angle === 45)).toHaveLength(calls.length);
+  });
 });
 
 // ===========================================================================
