@@ -1,18 +1,56 @@
 /**
- * pdfExport.js — Phase 6B
+ * pdfExport.js — professional clinical document redesign
  *
  * Client-side PDF generation for a single approved consultation.
  * Uses jsPDF (v2.x) directly — no React rendering, no server round-trip.
  *
- * The exported document is a plain, professional clinical record with only
- * fields that are actually present in the VoiceScribe data model.
- * No clinical information is invented; absent fields are silently omitted.
+ * Document design
+ * ──────────────
+ *   Page 1..N, A4 portrait, generous margins.
+ *
+ *   • Watermark — the clinic/hospital name from the consultation's
+ *     approval-time doctorSnapshot, drawn in very light grey behind the
+ *     content on EVERY page (page 1 at creation; each subsequent page the
+ *     moment it is added, so all content overlays the watermark).  If the
+ *     snapshot has no clinic name the doctor's snapshot name is used; if
+ *     neither exists no watermark is drawn — nothing is invented and the
+ *     doctor's live profile is never consulted.
+ *
+ *   • Clinic header — hospital/clinic name as the document heading,
+ *     followed by helpline and address.  The address is rendered exactly as
+ *     the doctor saved it.  When the snapshot carries map coordinates
+ *     (doctor picked the location on Google Maps) the address block is
+ *     wrapped in a genuine PDF link annotation (doc.link) pointing at the
+ *     EXACT stored latitude/longitude — never a generic name search.  The
+ *     raw URL is never printed.  Manual-only addresses render as plain
+ *     text with no link.
+ *
+ *   • Patient / Consultation / Clinical Note — unchanged content and
+ *     wording; only the layout was redesigned.
+ *
+ *   • Lab tests recommended — dedicated section rendered on every export:
+ *       - list of doctor-approved tests (approved wording preserved)
+ *       - "Not applicable" when the doctor explicitly selected N/A
+ *       - "Not recorded for this consultation" for legacy records that
+ *         predate the field (never mislabelled as N/A).
+ *
+ *   • Doctor sign-off — right-aligned block near the end of the final page
+ *     containing the snapshot name, a bracketed qualifications/education
+ *     descriptor, and an optional specialty/experience line, plus the
+ *     self-reported-credentials disclaimer.
+ *
+ *   • Footer — per-page small-print disclaimer and "Page i of N".
+ *
+ * Data integrity
+ * ──────────────
+ *   All clinic/doctor identity comes from consultation.doctorSnapshot —
+ *   the approval-time snapshot.  The doctor's current profile is never
+ *   read here, so profile edits cannot retroactively alter old PDFs.
+ *   Missing legacy values are omitted gracefully — never fabricated.
  *
  * Public API:
- *   generateConsultationPdf(consultation, patient?) → saves file to disk
- *
- * @param {object} consultation  The full consultation document from the API.
- * @param {object|null} patient  Optional patient record from GET /api/patients/:id.
+ *   generateConsultationPdf(consultation, patient?) → saves file, returns filename
+ *   renderConsultationDocument(consultation, patient?) → { doc, filename } (no save)
  */
 
 import { jsPDF } from 'jspdf';
@@ -21,20 +59,25 @@ import { jsPDF } from 'jspdf';
 // Constants
 // ---------------------------------------------------------------------------
 
-const PAGE_W   = 210;   // A4 mm
-const PAGE_H   = 297;
-const MARGIN   = 20;    // left/right margin
+const PAGE_W    = 210;   // A4 mm
+const PAGE_H    = 297;
+const MARGIN    = 20;    // left/right/top/bottom margin
 const CONTENT_W = PAGE_W - MARGIN * 2;
+const FOOTER_Y  = PAGE_H - MARGIN + 4;
 
-const FONT_TITLE   = 14;
-const FONT_HEADING = 11;
-const FONT_BODY    = 10;
-const FONT_SMALL   = 8;
+const FONT_CLINIC    = 19;  // clinic header name
+const FONT_HEADING   = 11;
+const FONT_BODY      = 10;
+const FONT_SMALL     = 8;
 
-const COLOR_HEADING = [30, 30, 30];   // near-black
-const COLOR_BODY    = [50, 50, 50];
-const COLOR_MUTED   = [110, 110, 110];
-const COLOR_RULE    = [200, 200, 200]; // light-grey divider
+const COLOR_HEADING   = [30, 30, 30];   // near-black
+const COLOR_BODY      = [50, 50, 50];
+const COLOR_MUTED     = [110, 110, 110];
+const COLOR_RULE      = [200, 200, 200]; // light-grey divider
+const COLOR_LINK      = [22, 72, 140];   // professional deep blue
+const COLOR_WATERMARK = [236, 240, 245]; // light enough to never fight content
+
+const WATERMARK_ANGLE = 45;
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -68,22 +111,71 @@ const ENCOUNTER_LABELS = {
   upload:       'File upload',
 };
 
+/** Exact Google Maps URL for stored coordinates — never a name search. */
+function buildMapUrl(snapshot) {
+  const lat = snapshot?.clinicAddressLat;
+  const lng = snapshot?.clinicAddressLng;
+  if (lat != null && lng != null) {
+    return `https://www.google.com/maps?q=${lat},${lng}`;
+  }
+  // Legacy safety: coordinates missing but a derived URL was stored.
+  if (typeof snapshot?.clinicAddressMapUrl === 'string' && snapshot.clinicAddressMapUrl) {
+    return snapshot.clinicAddressMapUrl;
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// Watermark
+// ---------------------------------------------------------------------------
+
+/**
+ * Draws the clinic watermark in very light grey, rotated, roughly centred.
+ * MUST be called BEFORE any content is written to the page so that all
+ * clinical text overlays it.
+ */
+function drawWatermark(doc, text) {
+  if (!text) return;
+  const len = text.length;
+  const size = len > 80 ? 22 : len > 40 ? 32 : 44;
+  doc.setFontSize(size);
+  doc.setFont('helvetica', 'bold');
+  doc.setTextColor(...COLOR_WATERMARK);
+  doc.text(text, PAGE_W / 2, PAGE_H / 2 + 30, {
+    align: 'center',
+    angle: WATERMARK_ANGLE,
+  });
+}
+
+/** Watermark text source: snapshot clinic name, else snapshot doctor name. */
+function resolveWatermarkText(snapshot) {
+  if (!snapshot) return null;
+  if (snapshot.hospitalClinicName) return snapshot.hospitalClinicName;
+  if (snapshot.fullName) return snapshot.fullName;
+  return null;
+}
+
 // ---------------------------------------------------------------------------
 // Layout helpers
 // ---------------------------------------------------------------------------
 
 /**
- * A stateful cursor that tracks the current Y position on the page.
- * When content would overflow the current page, addPage() is called
- * automatically before writing.
+ * Stateful cursor tracking the current Y position.
+ * Page overflows call addPage() and immediately watermark the NEW page so
+ * the watermark always sits behind that page's content.
  */
-function makeCursor(doc) {
+function makeCursor(doc, watermarkText) {
   let y = MARGIN;
+
+  function newPage() {
+    doc.addPage();
+    drawWatermark(doc, watermarkText);
+    y = MARGIN;
+  }
 
   function ensureSpace(needed = 10) {
     if (y + needed > PAGE_H - MARGIN) {
-      doc.addPage();
-      y = MARGIN;
+      newPage();
     }
   }
 
@@ -94,23 +186,25 @@ function makeCursor(doc) {
   return { ensureSpace, getY, setY, advance };
 }
 
-/**
- * Wraps a long text string into lines that fit within maxWidth mm.
- * Returns an array of strings.
- */
+/** Wraps text into lines that fit within maxWidth mm. */
 function wrapText(doc, text, maxWidth, fontSize) {
   doc.setFontSize(fontSize);
   return doc.splitTextToSize(String(text), maxWidth);
+}
+
+/** Rough rendered-width estimate (mm) for a single-line string. */
+function estimateTextWidth(text, fontSize) {
+  return Math.min(CONTENT_W, text.length * fontSize * 0.19);
 }
 
 // ---------------------------------------------------------------------------
 // Drawing primitives
 // ---------------------------------------------------------------------------
 
-function drawRule(doc, cursor) {
+function drawRule(doc, cursor, color = COLOR_RULE) {
   cursor.ensureSpace(6);
   const y = cursor.getY();
-  doc.setDrawColor(...COLOR_RULE);
+  doc.setDrawColor(...color);
   doc.setLineWidth(0.3);
   doc.line(MARGIN, y, PAGE_W - MARGIN, y);
   cursor.advance(4);
@@ -133,13 +227,11 @@ function drawLabelValue(doc, cursor, label, value) {
   const lineH = 5;
   cursor.ensureSpace(lineH * lines.length + 2);
 
-  // Label
   doc.setFontSize(FONT_SMALL);
   doc.setFont('helvetica', 'bold');
   doc.setTextColor(...COLOR_MUTED);
   doc.text(label, MARGIN, cursor.getY());
 
-  // Value — indented
   doc.setFontSize(FONT_BODY);
   doc.setFont('helvetica', 'normal');
   doc.setTextColor(...COLOR_BODY);
@@ -153,8 +245,7 @@ function drawLabelValue(doc, cursor, label, value) {
 
 function drawPillRow(doc, cursor, label, items) {
   if (!Array.isArray(items) || items.length === 0) return;
-  const text = items.join(', ');
-  drawLabelValue(doc, cursor, label, text);
+  drawLabelValue(doc, cursor, label, items.join(', '));
 }
 
 function drawBodyText(doc, cursor, text) {
@@ -172,46 +263,245 @@ function drawBodyText(doc, cursor, text) {
 }
 
 // ---------------------------------------------------------------------------
-// Document sections
+// Clinic / hospital header — approval-time snapshot only
 // ---------------------------------------------------------------------------
+/**
+ * Renders the document heading block:
+ *
+ *   <Hospital/clinic name>          (large, bold)
+ *   Helpline: <number>              (omitted when absent)
+ *   <address text>                  (clickable when map coords exist)
+ *   ────────────────────────────
+ *
+ * Nothing is invented: each line is drawn only when the snapshot value
+ * exists.  Legacy snapshots without clinic data produce a minimal header.
+ */
+function drawClinicHeader(doc, cursor, snapshot) {
+  cursor.ensureSpace(24);
 
-function drawDocumentHeader(doc, cursor, consultation, patient) {
-  // ── VoiceScribe heading ──────────────────────────────────────────────────
-  doc.setFontSize(FONT_TITLE);
+  // ── Clinic / hospital name — the document heading ──────────────────────
+  if (snapshot?.hospitalClinicName) {
+    doc.setFontSize(FONT_CLINIC);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(...COLOR_HEADING);
+    doc.text(snapshot.hospitalClinicName, MARGIN, cursor.getY());
+    cursor.advance(8);
+  }
+
+  // ── Helpline ─────────────────────────────────────────────────────────────
+  if (snapshot?.hospitalClinicHelpline) {
+    doc.setFontSize(FONT_BODY);
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(...COLOR_MUTED);
+    doc.text(`Helpline: ${snapshot.hospitalClinicHelpline}`, MARGIN, cursor.getY());
+    cursor.advance(5);
+  }
+
+  // ── Address — clickable iff the doctor selected a map location ─────────
+  const addressText = typeof snapshot?.clinicAddress === 'string' ? snapshot.clinicAddress.trim() : '';
+  if (addressText) {
+    const mapUrl = buildMapUrl(snapshot);
+    if (mapUrl) {
+      drawClickableAddress(doc, cursor, addressText, mapUrl);
+    } else {
+      // Manual-only address: ordinary text, never an approximate link.
+      const lines = wrapText(doc, addressText, CONTENT_W, FONT_BODY);
+      const lineH = 5;
+      lines.forEach((line) => {
+        cursor.ensureSpace(lineH);
+        doc.setFontSize(FONT_BODY);
+        doc.setFont('helvetica', 'normal');
+        doc.setTextColor(...COLOR_BODY);
+        doc.text(line, MARGIN, cursor.getY());
+        cursor.advance(lineH);
+      });
+    }
+    cursor.advance(1);
+  }
+
+  drawRule(doc, cursor, [180, 190, 205]);
+}
+
+/**
+ * Renders the map-selected address as link-styled text and embeds a real
+ * PDF link annotation over the whole address block.  The URL targets the
+ * exact stored coordinates.  The raw URL is never drawn.
+ */
+function drawClickableAddress(doc, cursor, addressText, mapUrl) {
+  const lines = wrapText(doc, addressText, CONTENT_W, FONT_BODY);
+  const lineH = 5;
+  const blockTop = cursor.getY() - 4;
+  const blockH = lineH * lines.length + 3;
+  let maxLen = 0;
+  lines.forEach((l) => { if (l.length > maxLen) maxLen = l.length; });
+  const blockW = estimateTextWidth(' '.repeat(maxLen), FONT_BODY);
+
+  lines.forEach((line) => {
+    cursor.ensureSpace(lineH);
+    doc.setFontSize(FONT_BODY);
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(...COLOR_LINK);
+    doc.text(line, MARGIN, cursor.getY());
+    cursor.advance(lineH);
+  });
+
+  // Underline the first line to signal the hyperlink visually.
+  doc.setDrawColor(...COLOR_LINK);
+  doc.setLineWidth(0.2);
+  doc.line(
+    MARGIN,
+    cursor.getY() - lineH + 1.6,
+    MARGIN + estimateTextWidth(lines[0], FONT_BODY),
+    cursor.getY() - lineH + 1.6,
+  );
+
+  // Genuine PDF link annotation covering the address block.
+  doc.link(MARGIN, blockTop, blockW, blockH, { url: mapUrl });
+}
+
+// ---------------------------------------------------------------------------
+// Lab tests recommended — always rendered, three explicit states
+// ---------------------------------------------------------------------------
+/**
+ * States (checked strictly against the saved note):
+ *   1. lab_tests_not_applicable === true        → "Not applicable"
+ *   2. lab_tests_recommended non-empty array     → the approved test list
+ *   3. fields absent (legacy record)             → "Not recorded for this consultation"
+ *
+ * An empty array without the N/A flag cannot occur on an approved record
+ * (the approval gate rejects it); it is still treated as the legacy state
+ * so nothing false is ever printed.
+ */
+function drawLabTestsSection(doc, cursor, note) {
+  drawSectionHeading(doc, cursor, 'Lab tests recommended');
+
+  const tests = note?.lab_tests_recommended;
+  const notApplicable = note?.lab_tests_not_applicable === true;
+  const legacy =
+    !Array.isArray(tests) && note?.lab_tests_not_applicable === undefined;
+
+  if (notApplicable) {
+    drawLabValueLine(doc, cursor, 'Not applicable');
+    return;
+  }
+
+  if (Array.isArray(tests) && tests.length > 0) {
+    // Approved wording preserved — one entry per rendered line.
+    tests.filter(Boolean).forEach((test) => {
+      const lines = wrapText(doc, String(test), CONTENT_W - 8, FONT_BODY);
+      lines.forEach((line) => {
+        cursor.ensureSpace(6);
+        doc.setFontSize(FONT_BODY);
+        doc.setFont('helvetica', 'normal');
+        doc.setTextColor(...COLOR_BODY);
+        doc.text(`• ${line}`, MARGIN + 4, cursor.getY());
+        cursor.advance(6);
+      });
+    });
+    cursor.advance(1);
+    return;
+  }
+
+  // Legacy record (fields missing) — never mislabelled as "Not applicable".
+  drawLabValueLine(doc, cursor, 'Not recorded for this consultation');
+}
+
+function drawLabValueLine(doc, cursor, text) {
+  cursor.ensureSpace(7);
+  doc.setFontSize(FONT_BODY);
+  doc.setFont('helvetica', 'italic');
+  doc.setTextColor(...COLOR_BODY);
+  doc.text(text, MARGIN, cursor.getY());
+  cursor.advance(7);
+}
+
+// ---------------------------------------------------------------------------
+// Doctor identity sign-off — approval-time snapshot only
+// ---------------------------------------------------------------------------
+/**
+ * Right-aligned block near the end of the final page:
+ *
+ *                  Dr. Alice Smith
+ *        (MBBS, MD — University of Sydney)
+ *              General Practice · 10 years
+ *        <self-reported credentials disclaimer>
+ *
+ * Right edge aligns with the content margin (never the extreme page edge).
+ * The block is drawn ONCE, after all content — never per page.  A snapshot
+ * without a name omits the block entirely (legacy pre-snapshot records).
+ */
+function drawDoctorSignOff(doc, cursor, snapshot) {
+  if (!snapshot?.fullName) return;
+
+  const bracketParts = [];
+  if (snapshot.qualifications) bracketParts.push(snapshot.qualifications);
+  if (snapshot.educationInstitution) bracketParts.push(snapshot.educationInstitution);
+  const subParts = [];
+  if (snapshot.specialty) subParts.push(snapshot.specialty);
+  if (snapshot.yearsOfExperience != null) subParts.push(`${snapshot.yearsOfExperience} years`);
+
+  const lineCount = 2 + (bracketParts.length ? 0 : 0) + (subParts.length ? 1 : 0) + 1;
+  cursor.ensureSpace(8 * (lineCount + 1) + 6);
+
+  const rightX = PAGE_W - MARGIN; // aligned with content margin
+
+  // Name
+  doc.setFontSize(FONT_HEADING);
   doc.setFont('helvetica', 'bold');
   doc.setTextColor(...COLOR_HEADING);
-  doc.text('VoiceScribe — Clinical Consultation Record', MARGIN, cursor.getY());
-  cursor.advance(7);
+  doc.text(snapshot.fullName, rightX, cursor.getY(), { align: 'right' });
+  cursor.advance(6);
 
-  // ── Correction notice ────────────────────────────────────────────────────
-  if (consultation.correctionOf) {
+  // (Qualifications — Education institution)
+  if (bracketParts.length > 0) {
     doc.setFontSize(FONT_SMALL);
     doc.setFont('helvetica', 'italic');
-    doc.setTextColor(180, 100, 0);  // amber
-    doc.text(
-      'This document represents an approved correction of an earlier consultation.',
-      MARGIN,
-      cursor.getY(),
-    );
-    cursor.advance(6);
+    doc.setTextColor(...COLOR_MUTED);
+    doc.text(`(${bracketParts.join(' — ')})`, rightX, cursor.getY(), { align: 'right' });
+    cursor.advance(5);
   }
 
-  drawRule(doc, cursor);
-
-  // ── Patient demographics ─────────────────────────────────────────────────
-  if (patient) {
-    drawSectionHeading(doc, cursor, 'Patient');
-    const fullName = [patient.firstName, patient.lastName].filter(Boolean).join(' ');
-    if (fullName) drawLabelValue(doc, cursor, 'Name', fullName);
-    if (patient.medicalRecordId) drawLabelValue(doc, cursor, 'Medical record ID', patient.medicalRecordId);
-    if (patient.dateOfBirth)     drawLabelValue(doc, cursor, 'Date of birth', fmtDate(patient.dateOfBirth));
-    if (patient.biologicalSex)   drawLabelValue(doc, cursor, 'Biological sex', patient.biologicalSex);
-    if (patient.phone)           drawLabelValue(doc, cursor, 'Phone', patient.phone);
-    cursor.advance(2);
+  // Specialty · experience (when present)
+  if (subParts.length > 0) {
+    doc.setFontSize(FONT_SMALL);
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(...COLOR_MUTED);
+    doc.text(subParts.join(' · '), rightX, cursor.getY(), { align: 'right' });
+    cursor.advance(5);
   }
 
-  // ── Consultation metadata ────────────────────────────────────────────────
+  // Disclaimer — snapshot-derived identity is self-reported, unverified
+  doc.setFontSize(FONT_SMALL);
+  doc.setFont('helvetica', 'italic');
+  doc.setTextColor(...COLOR_MUTED);
+  doc.text(
+    'Doctor details as recorded at the time of approval. Self-reported qualifications are not independently verified.',
+    rightX,
+    cursor.getY(),
+    { align: 'right', maxWidth: CONTENT_W },
+  );
+  cursor.advance(5);
+}
+
+// ---------------------------------------------------------------------------
+// Patient / consultation / clinical note — unchanged content
+// ---------------------------------------------------------------------------
+
+function drawPatientSection(doc, cursor, patient) {
+  if (!patient) return;
+  drawSectionHeading(doc, cursor, 'Patient');
+  const fullName = [patient.firstName, patient.lastName].filter(Boolean).join(' ');
+  if (fullName) drawLabelValue(doc, cursor, 'Name', fullName);
+  if (patient.medicalRecordId) drawLabelValue(doc, cursor, 'Medical record ID', patient.medicalRecordId);
+  if (patient.dateOfBirth)     drawLabelValue(doc, cursor, 'Date of birth', fmtDate(patient.dateOfBirth));
+  if (patient.biologicalSex)   drawLabelValue(doc, cursor, 'Biological sex', patient.biologicalSex);
+  if (patient.phone)           drawLabelValue(doc, cursor, 'Phone', patient.phone);
+  cursor.advance(2);
+}
+
+function drawConsultationSection(doc, cursor, consultation) {
   drawSectionHeading(doc, cursor, 'Consultation');
+
   const consultDate = consultation.consultationDate ?? consultation.createdAt;
   if (consultDate) drawLabelValue(doc, cursor, 'Consultation date', fmtDate(consultDate));
 
@@ -227,50 +517,18 @@ function drawDocumentHeader(doc, cursor, consultation, patient) {
   cursor.advance(2);
 }
 
-// ---------------------------------------------------------------------------
-// drawDoctorSnapshot — Milestone 2 + address/education enhancements
-//
-// Renders the doctor's professional identity as captured at the moment
-// the consultation was approved.  Reads from consultation.doctorSnapshot
-// (the stored immutable snapshot), NOT the doctor's current profile.
-//
-// New fields: educationInstitution, clinicAddress, clinicAddressMapUrl.
-// Older consultations without a snapshot silently omit this section —
-// no historical details are fabricated.
-// ---------------------------------------------------------------------------
-function drawDoctorSnapshot(doc, cursor, snapshot) {
-  if (!snapshot || !snapshot.fullName) return;
-
-  drawSectionHeading(doc, cursor, 'Doctor');
-
-  if (snapshot.fullName)                   drawLabelValue(doc, cursor, 'Name',              snapshot.fullName);
-  if (snapshot.qualifications)             drawLabelValue(doc, cursor, 'Qualifications',    snapshot.qualifications);
-  if (snapshot.educationInstitution)       drawLabelValue(doc, cursor, 'Education',         snapshot.educationInstitution);
-  if (snapshot.specialty)                  drawLabelValue(doc, cursor, 'Specialty',         snapshot.specialty);
-  if (snapshot.yearsOfExperience != null)  drawLabelValue(doc, cursor, 'Experience',        `${snapshot.yearsOfExperience} years`);
-  if (snapshot.hospitalClinicName)         drawLabelValue(doc, cursor, 'Hospital / clinic', snapshot.hospitalClinicName);
-  if (snapshot.hospitalClinicHelpline)     drawLabelValue(doc, cursor, 'Helpline',          snapshot.hospitalClinicHelpline);
-  if (snapshot.clinicAddress)              drawLabelValue(doc, cursor, 'Address',           snapshot.clinicAddress);
-
-  // Map URL — printed as plain text so the reader can visit it manually.
-  // PDF viewers that support hyperlinks will also make it clickable.
-  if (snapshot.clinicAddressMapUrl) {
-    drawLabelValue(doc, cursor, 'Map link', snapshot.clinicAddressMapUrl);
-  }
-
-  // Small-print disclaimer — self-reported, not verified
+function drawCorrectionNotice(doc, cursor, consultation) {
+  if (!consultation.correctionOf) return;
   cursor.ensureSpace(8);
   doc.setFontSize(FONT_SMALL);
   doc.setFont('helvetica', 'italic');
-  doc.setTextColor(...COLOR_MUTED);
+  doc.setTextColor(180, 100, 0); // amber
   doc.text(
-    'Doctor details as recorded at the time of approval. Self-reported qualifications and credentials are not independently verified.',
+    'This document represents an approved correction of an earlier consultation.',
     MARGIN,
     cursor.getY(),
   );
-  cursor.advance(4);
-
-  cursor.advance(2);
+  cursor.advance(6);
 }
 
 function drawClinicalNote(doc, cursor, note) {
@@ -282,15 +540,15 @@ function drawClinicalNote(doc, cursor, note) {
   if (note.duration)        drawLabelValue(doc, cursor, 'Duration / onset', note.duration);
   if (note.history)         drawLabelValue(doc, cursor, 'History', note.history);
 
-  drawPillRow(doc, cursor, 'Symptoms',             note.symptoms);
-  drawPillRow(doc, cursor, 'Observations',         note.observations);
+  drawPillRow(doc, cursor, 'Symptoms',              note.symptoms);
+  drawPillRow(doc, cursor, 'Observations',          note.observations);
   drawPillRow(doc, cursor, 'Medications mentioned', note.medications_mentioned);
 
   if (note.assessment) drawLabelValue(doc, cursor, 'Assessment', note.assessment);
   if (note.follow_up)  drawLabelValue(doc, cursor, 'Follow-up', note.follow_up);
 
   drawPillRow(doc, cursor, 'Missing information', note.missing_information);
-  drawPillRow(doc, cursor, 'Uncertain fields',    note.uncertain_fields);
+  drawPillRow(doc, cursor, 'Uncertain fields',   note.uncertain_fields);
 
   // V1 compatibility — transcript-extracted patient info
   const p = note.patient;
@@ -315,16 +573,14 @@ function drawFooter(doc) {
       'This document was generated by VoiceScribe and represents the approved clinical ' +
       'documentation as recorded. It is not a substitute for professional clinical judgment.';
     const disclaimerLines = wrapText(doc, disclaimer, CONTENT_W, FONT_SMALL);
-    const footerY = PAGE_H - MARGIN + 2;
 
-    // Only draw one line of disclaimer and page number in the footer area
-    doc.text(disclaimerLines[0] ?? '', MARGIN, footerY);
-    doc.text(`Page ${i} of ${totalPages}`, PAGE_W - MARGIN, footerY, { align: 'right' });
+    doc.text(disclaimerLines[0] ?? '', MARGIN, FOOTER_Y);
+    doc.text(`Page ${i} of ${totalPages}`, PAGE_W - MARGIN, FOOTER_Y, { align: 'right' });
   }
 }
 
 // ---------------------------------------------------------------------------
-// Safe filename — avoids exposing internal IDs or patient PII in the name
+// Safe filename
 // ---------------------------------------------------------------------------
 function buildFilename(consultation) {
   const dateStr = consultation.consultationDate ?? consultation.createdAt;
@@ -345,32 +601,62 @@ function buildFilename(consultation) {
 // ---------------------------------------------------------------------------
 
 /**
- * Generate and save (download) a PDF for a single approved consultation.
- *
- * @param {object}      consultation  Full consultation doc from GET /api/consultations/:id
- * @param {object|null} patient       Patient doc from GET /api/patients/:id (optional)
- * @returns {string}                  The filename used for the saved file
- *
- * @throws {Error} If jsPDF fails or required data is missing
+ * Renders the full document without saving.  Exposed so scripts and tests
+ * can inspect the jsPDF instance (page counts, embedded link annotations,
+ * byte-level output) without triggering a browser download.
  */
-export function generateConsultationPdf(consultation, patient = null) {
+export function renderConsultationDocument(consultation, patient = null) {
   if (!consultation) throw new Error('consultation is required');
   if (consultation.status !== 'approved') {
     throw new Error('Only approved consultations can be exported as PDF.');
   }
 
-  const doc    = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait' });
-  const cursor = makeCursor(doc);
+  const snapshot      = consultation.doctorSnapshot ?? null;
+  const watermarkText = resolveWatermarkText(snapshot);
 
-  drawDocumentHeader(doc, cursor, consultation, patient);
-  drawDoctorSnapshot(doc, cursor, consultation.doctorSnapshot ?? null);
+  const doc = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait' });
+
+  // Watermark page 1 BEFORE any content so it stays behind everything.
+  drawWatermark(doc, watermarkText);
+
+  const cursor = makeCursor(doc, watermarkText);
+
+  // Document begins with the clinic/hospital header — no application title.
+  drawClinicHeader(doc, cursor, snapshot);
+  drawCorrectionNotice(doc, cursor, consultation);
+  drawPatientSection(doc, cursor, patient);
+  drawConsultationSection(doc, cursor, consultation);
   drawClinicalNote(doc, cursor, consultation.note);
+
+  // Lab tests section — always rendered, immediately after the clinical note.
+  drawLabTestsSection(doc, cursor, consultation.note);
+
+  // Doctor identity sign-off — once, at the end of the content flow.
+  drawDoctorSignOff(doc, cursor, snapshot);
+
   drawFooter(doc);
 
-  const filename = buildFilename(consultation);
+  return { doc, filename: buildFilename(consultation) };
+}
+
+/**
+ * Generate and save (download) a PDF for a single approved consultation.
+ *
+ * @param {object}      consultation  Full consultation doc from GET /api/consultations/:id
+ * @param {object|null} patient       Patient doc from GET /api/patients/:id (optional)
+ * @returns {string}                  The filename used for the saved file
+ */
+export function generateConsultationPdf(consultation, patient = null) {
+  const { doc, filename } = renderConsultationDocument(consultation, patient);
   doc.save(filename);
   return filename;
 }
 
 // Exported for testing without triggering a save
-export { buildFilename, drawDocumentHeader, drawClinicalNote, drawDoctorSnapshot };
+export {
+  buildFilename,
+  drawClinicalNote,
+  drawLabTestsSection,
+  drawDoctorSignOff,
+  drawClinicHeader,
+};

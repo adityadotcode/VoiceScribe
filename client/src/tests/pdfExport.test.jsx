@@ -1,55 +1,75 @@
 'use strict';
 
 /**
- * Phase 6B — pdfExport.js unit tests
+ * pdfExport.js unit tests — professional clinical document redesign
  *
  * Strategy:
  *   - Mock jsPDF entirely so no real PDF is generated.
- *   - The mock captures every method call and lets us verify that
- *     the right content was written to the document.
- *   - Tests are organised around the public API: generateConsultationPdf()
- *     and the exported helpers buildFilename / drawDocumentHeader / drawClinicalNote.
+ *   - The mock captures every text()/link()/save()/addPage() call so tests
+ *     can verify exactly what was written to the document.
+ *   - Real-render verification (embedded /URI link annotations, page counts,
+ *     byte-level output) is performed by client/scripts/render-sample-pdfs.mjs.
  *
- * Scenarios (22):
- *  1.  generateConsultationPdf throws when consultation is null
- *  2.  generateConsultationPdf throws for a draft consultation
- *  3.  generateConsultationPdf throws for an approved consultation with status ≠ 'approved'
- *  4.  generateConsultationPdf calls doc.save() with the built filename
- *  5.  generateConsultationPdf returns the filename
- *  6.  buildFilename returns YYYY-MM-DD.pdf from consultationDate
- *  7.  buildFilename uses createdAt when consultationDate is absent
- *  8.  buildFilename appends '-correction' when correctionOf is set
- *  9.  buildFilename falls back to 'consultation.pdf' for a missing date
- * 10.  Patient name is written when patient is provided
- * 11.  Patient medicalRecordId is written when present
- * 12.  Patient dateOfBirth is written when present
- * 13.  Patient biologicalSex is written when present
- * 14.  generateConsultationPdf works without a patient (patient=null)
- * 15.  Consultation date is written to the document
- * 16.  Encounter type is written (in_person → "In person")
- * 17.  Chief complaint is written
- * 18.  Assessment is written
- * 19.  Follow-up is written
- * 20.  Symptoms array is written
- * 21.  Medications mentioned array is written
- * 22.  Correction notice is written for approved corrections
- * 23.  Correction notice is NOT written for regular approved consultations
- * 24.  approvedAt is written when present
- * 25.  Special characters in note fields do not throw
- * 26.  Long note fields do not throw (multi-page simulation via addPage spy)
- * 27.  Export does not call any API or mutate the consultation object
+ * Original scenarios (1–27) retained, plus new suites:
+ *
+ *  H. Header / watermark / hyperlink
+ *   H1. The exact legacy top title "VoiceScribe — Clinical Consultation Record"
+ *       is never written to the document.
+ *   H2. Clinic name from the snapshot appears as the header heading.
+ *   H3. Helpline from the snapshot appears in the header.
+ *   H4. Address is rendered exactly as the doctor saved it.
+ *   H5. Watermark: clinic name drawn with angle 45 on page 1.
+ *   H6. Clickable Google Maps link uses the EXACT stored coordinates and the
+ *       raw URL is never printed as text.
+ *   H7. Manual-only address renders as text with NO link annotation.
+ *   H8. Legacy snapshot without clinic data omits helpline/address lines and
+ *       draws no link annotation (nothing fabricated).
+ *
+ *  L. Lab tests recommended section
+ *   L1. Section heading present even for legacy notes without lab fields.
+ *   L2. Legacy note (fields absent) renders "Not recorded for this consultation".
+ *   L3. Approved test list renders each test with its approved wording.
+ *   L4. lab_tests_not_applicable === true renders "Not applicable".
+ *   L5. "Not applicable" is never printed for a legacy record.
+ *   L6. PDF generation never invents tests (no lab text when note has none
+ *       beyond the legacy state line).
+ *
+ *  S. Doctor sign-off block
+ *   S1. Snapshot name appears in the sign-off block.
+ *   S2. Bracketed qualifications — education institution line appears.
+ *   S3. Specialty and experience appear as a sub-line when present.
+ *   S4. No bracketed descriptor is printed when qualifications and education
+ *       are both absent (no empty parentheses).
+ *   S5. No sign-off name is printed when the snapshot is missing entirely.
+ *
+ *  M. Multi-page layout
+ *   M1. Overflowing content adds pages; the watermark is drawn once per page
+ *       (page 1 + every addPage).
+ *   M2. Footer prints "Page i of N" for every page (setPage called per page).
+ *   M3. Lab tests section and sign-off are drawn exactly once regardless of
+ *       page count.
+ *
+ *  I. Historical integrity
+ *   I1. Snapshot-derived header/sign-off output is identical across two
+ *       exports of the same stored consultation even when unrelated live
+ *       profile data is present on the object.
+ *   I2. Changing the stored snapshot changes the header output (proves the
+ *       snapshot — not any live profile — is the data source).
  */
 
 import { describe, test, expect, vi, beforeEach } from 'vitest';
 
 // ---------------------------------------------------------------------------
-// Mock jsPDF — use vi.hoisted() so the mockDoc object is available both
-// inside the hoisted vi.mock factory AND in test assertions.
+// Mock jsPDF — vi.hoisted() keeps the shared objects available inside the
+// hoisted vi.mock factory AND in test assertions.
 // ---------------------------------------------------------------------------
 
-const { mockDoc, textCalls, savedFiles } = vi.hoisted(() => {
-  const textCalls  = [];
-  const savedFiles = [];
+const { mockDoc, textCalls, savedFiles, linkCalls, addPageCalls, setPageCalls } = vi.hoisted(() => {
+  const textCalls   = [];
+  const savedFiles  = [];
+  const linkCalls   = [];
+  const addPageCalls = [];
+  const setPageCalls = [];
   const mockDoc = {
     setFontSize:      vi.fn(),
     setFont:          vi.fn(),
@@ -58,13 +78,14 @@ const { mockDoc, textCalls, savedFiles } = vi.hoisted(() => {
     setLineWidth:     vi.fn(),
     line:             vi.fn(),
     text:             vi.fn((...args) => textCalls.push(args)),
-    addPage:          vi.fn(),
-    setPage:          vi.fn(),
+    link:             vi.fn((...args) => linkCalls.push(args)),
+    addPage:          vi.fn((...args) => addPageCalls.push(args)),
+    setPage:          vi.fn((...args) => setPageCalls.push(args)),
     getNumberOfPages: vi.fn(() => 1),
     splitTextToSize:  vi.fn((str, _w) => [str]),
     save:             vi.fn((filename) => savedFiles.push(filename)),
   };
-  return { mockDoc, textCalls, savedFiles };
+  return { mockDoc, textCalls, savedFiles, linkCalls, addPageCalls, setPageCalls };
 });
 
 vi.mock('jspdf', () => ({
@@ -74,6 +95,7 @@ vi.mock('jspdf', () => ({
 // Import AFTER mock is set up
 import {
   generateConsultationPdf,
+  renderConsultationDocument,
   buildFilename,
 } from '../services/pdfExport.js';
 import { jsPDF } from 'jspdf';
@@ -121,31 +143,71 @@ function makePatient(overrides = {}) {
   };
 }
 
+/** Approval-time doctor/clinic snapshot with a Google-Maps-selected address. */
+function makeSnapshot(overrides = {}) {
+  return {
+    fullName:               'Dr. Alice Smith',
+    qualifications:          'MBBS, MD',
+    specialty:               'General Practice',
+    yearsOfExperience:       10,
+    hospitalClinicName:      'City Heart Clinic',
+    hospitalClinicHelpline: '+61 2 9999 1234',
+    educationInstitution:   'University of Sydney',
+    clinicAddress:          '42 Wellness Ave, Sydney NSW 2000',
+    clinicAddressLat:       -33.8688,
+    clinicAddressLng:        151.2093,
+    clinicAddressMapUrl:    'https://www.google.com/maps?q=-33.8688,151.2093',
+    ...overrides,
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Setup — clear captured calls before every test
 // ---------------------------------------------------------------------------
 
 beforeEach(() => {
-  textCalls.length  = 0;
-  savedFiles.length = 0;
+  textCalls.length    = 0;
+  savedFiles.length   = 0;
+  linkCalls.length    = 0;
+  addPageCalls.length = 0;
+  setPageCalls.length = 0;
   vi.clearAllMocks();
   // Restore named-function implementations after vi.clearAllMocks()
   jsPDF.mockImplementation(function JsPDFMock() { return mockDoc; });
   mockDoc.text.mockImplementation((...args) => textCalls.push(args));
+  mockDoc.link.mockImplementation((...args) => linkCalls.push(args));
+  mockDoc.addPage.mockImplementation((...args) => addPageCalls.push(args));
+  mockDoc.setPage.mockImplementation((...args) => setPageCalls.push(args));
   mockDoc.save.mockImplementation((f) => savedFiles.push(f));
   mockDoc.splitTextToSize.mockImplementation((str, _w) => [str]);
-  mockDoc.getNumberOfPages.mockReturnValue(1);
+  mockDoc.getNumberOfPages.mockImplementation(() => addPageCalls.length + 1);
 });
 
 // ---------------------------------------------------------------------------
-// Helper: flatten all text written to the PDF into one searchable string
+// Helpers
 // ---------------------------------------------------------------------------
+
 function allText() {
   return textCalls.map((args) => args[0]).join('\n');
 }
 
+/** Captured watermark calls: text === clinicName with angle option 45. */
+function watermarkCalls(name) {
+  return textCalls.filter(
+    (args) => args[0] === name && args[3] && args[3].angle === 45
+  );
+}
+
+/** Every text() call that is NOT the watermark (content-only search space). */
+function contentText() {
+  return textCalls
+    .filter((args) => !(args[3] && args[3].angle === 45))
+    .map((args) => args[0])
+    .join('\n');
+}
+
 // ===========================================================================
-// 1–3: Guard clauses — invalid input throws
+// 1–3: Guard clauses
 // ===========================================================================
 
 describe('1–3. generateConsultationPdf guard clauses', () => {
@@ -183,6 +245,13 @@ describe('4–5. save and return value', () => {
     const filename = generateConsultationPdf(makeApprovedConsultation(), makePatient());
     expect(filename).toMatch(/^consultation-.*\.pdf$/);
   });
+
+  test('5b. renderConsultationDocument returns the doc without saving', () => {
+    const { doc, filename } = renderConsultationDocument(makeApprovedConsultation(), null);
+    expect(doc).toBe(mockDoc);
+    expect(filename).toMatch(/^consultation-.*\.pdf$/);
+    expect(savedFiles).toHaveLength(0);
+  });
 });
 
 // ===========================================================================
@@ -208,7 +277,7 @@ describe('6–9. buildFilename', () => {
     expect(buildFilename(c)).toBe('consultation-2026-09-15-correction.pdf');
   });
 
-  test('9. falls back to "consultation.pdf" when no date is available', () => {
+  test('9. falls back to the default date part when no date is available', () => {
     const c = makeApprovedConsultation({ consultationDate: null, createdAt: null });
     expect(buildFilename(c)).toBe('consultation-consultation.pdf');
   });
@@ -221,30 +290,26 @@ describe('6–9. buildFilename', () => {
 describe('10–14. patient demographics in PDF', () => {
   test('10. patient full name is written to the document', () => {
     generateConsultationPdf(makeApprovedConsultation(), makePatient());
-    expect(allText()).toContain('Alice Smith');
+    expect(contentText()).toContain('Alice Smith');
   });
 
   test('11. patient medicalRecordId is written', () => {
     generateConsultationPdf(makeApprovedConsultation(), makePatient());
-    expect(allText()).toContain('MR001');
+    expect(contentText()).toContain('MR001');
   });
 
   test('12. patient dateOfBirth is written (formatted)', () => {
     generateConsultationPdf(makeApprovedConsultation(), makePatient());
-    // fmtDate produces a locale string; check that some date text appears
-    // We can't assert the exact locale format, but "1990" must be present
-    expect(allText()).toContain('1990');
+    expect(contentText()).toContain('1990');
   });
 
   test('13. biologicalSex is written', () => {
     generateConsultationPdf(makeApprovedConsultation(), makePatient());
-    expect(allText()).toContain('female');
+    expect(contentText()).toContain('female');
   });
 
   test('14. generateConsultationPdf works when patient is null (demographics omitted)', () => {
-    // Should not throw; patient section is simply skipped
     expect(() => generateConsultationPdf(makeApprovedConsultation(), null)).not.toThrow();
-    // doc.save still called
     expect(savedFiles).toHaveLength(1);
   });
 });
@@ -253,48 +318,47 @@ describe('10–14. patient demographics in PDF', () => {
 // 15–16: Consultation metadata
 // ===========================================================================
 
-describe('15–16. consultation metadata in PDF', () => {
+describe('15–16. consultation metadata', () => {
   test('15. consultation date is written', () => {
     generateConsultationPdf(makeApprovedConsultation(), null);
-    // The formatted date string will contain "2026"
-    expect(allText()).toContain('2026');
+    expect(contentText()).toContain('2026');
   });
 
   test('16. encounter type "in_person" is written as "In person"', () => {
     generateConsultationPdf(makeApprovedConsultation(), null);
-    expect(allText()).toContain('In person');
+    expect(contentText()).toContain('In person');
   });
 });
 
 // ===========================================================================
-// 17–21: Clinical note fields
+// 17–21: Clinical note fields — content unchanged by the redesign
 // ===========================================================================
 
 describe('17–21. clinical note fields', () => {
   test('17. chief complaint is written', () => {
     generateConsultationPdf(makeApprovedConsultation(), null);
-    expect(allText()).toContain('Persistent cough');
+    expect(contentText()).toContain('Persistent cough');
   });
 
   test('18. assessment is written', () => {
     generateConsultationPdf(makeApprovedConsultation(), null);
-    expect(allText()).toContain('Likely viral URTI');
+    expect(contentText()).toContain('Likely viral URTI');
   });
 
   test('19. follow-up is written', () => {
     generateConsultationPdf(makeApprovedConsultation(), null);
-    expect(allText()).toContain('Return in 1 week');
+    expect(contentText()).toContain('Return in 1 week');
   });
 
-  test('20. symptoms array is written as a comma-separated string', () => {
+  test('20. symptoms array is written', () => {
     generateConsultationPdf(makeApprovedConsultation(), null);
-    expect(allText()).toContain('cough');
-    expect(allText()).toContain('fatigue');
+    expect(contentText()).toContain('cough');
+    expect(contentText()).toContain('fatigue');
   });
 
   test('21. medications mentioned array is written', () => {
     generateConsultationPdf(makeApprovedConsultation(), null);
-    expect(allText()).toContain('paracetamol');
+    expect(contentText()).toContain('paracetamol');
   });
 });
 
@@ -308,23 +372,22 @@ describe('22–24. correction versioning in PDF', () => {
       correctionOf: 'eeeeeeeeeeeeeeeeeeeeeeee',
     });
     generateConsultationPdf(correction, null);
-    expect(allText()).toContain('approved correction of an earlier consultation');
+    expect(contentText()).toContain('approved correction of an earlier consultation');
   });
 
   test('23. correction notice is NOT present for a regular approved consultation', () => {
     generateConsultationPdf(makeApprovedConsultation(), null);
-    expect(allText()).not.toContain('approved correction of an earlier consultation');
+    expect(contentText()).not.toContain('approved correction of an earlier consultation');
   });
 
   test('24. approvedAt timestamp is written when present', () => {
     generateConsultationPdf(makeApprovedConsultation(), null);
-    // Formatted approvedAt should include "2026"
-    expect(allText()).toContain('2026');
+    expect(contentText()).toContain('2026');
   });
 });
 
 // ===========================================================================
-// 25–26: Robustness — special characters, long notes
+// 25–26: Robustness
 // ===========================================================================
 
 describe('25–26. special characters and long notes', () => {
@@ -346,7 +409,6 @@ describe('25–26. special characters and long notes', () => {
 
   test('26. long note does not throw; addPage may be called if content overflows', () => {
     const longText = 'A '.repeat(500) + 'long clinical note.';
-    // Make splitTextToSize return many lines to simulate overflow
     mockDoc.splitTextToSize.mockImplementation((str, _w) =>
       str.split(' ').map((word) => word + ' ')
     );
@@ -371,7 +433,7 @@ describe('25–26. special characters and long notes', () => {
 // 27: No API calls, no mutation
 // ===========================================================================
 
-describe('27. export does not call any API or mutate consultation data', () => {
+describe('27. export does not mutate consultation data', () => {
   test('27. original consultation object is not mutated after export', () => {
     const c = makeApprovedConsultation();
     const originalStatus = c.status;
@@ -381,5 +443,351 @@ describe('27. export does not call any API or mutate consultation data', () => {
 
     expect(c.status).toBe(originalStatus);
     expect(JSON.stringify(c.note)).toBe(originalNote);
+  });
+});
+
+// ===========================================================================
+// H: Header / watermark / hyperlink
+// ===========================================================================
+
+describe('H. Clinic header, watermark, and Maps hyperlink', () => {
+
+  function renderWithSnapshot(snapshot, patient = null) {
+    return generateConsultationPdf(
+      makeApprovedConsultation({ doctorSnapshot: snapshot }),
+      patient
+    );
+  }
+
+  test('H1. the legacy top title is never written to the document', () => {
+    renderWithSnapshot(makeSnapshot());
+    // No text() call — watermark or content — carried the old heading.
+    expect(textCalls.every((args) => args[0] !== 'VoiceScribe — Clinical Consultation Record'))
+      .toBe(true);
+    expect(allText()).not.toContain('VoiceScribe — Clinical Consultation Record');
+  });
+
+  test('H2. clinic name from the snapshot appears as the header heading', () => {
+    renderWithSnapshot(makeSnapshot());
+    expect(contentText()).toContain('City Heart Clinic');
+  });
+
+  test('H3. helpline from the snapshot appears in the header', () => {
+    renderWithSnapshot(makeSnapshot());
+    expect(contentText()).toContain('Helpline: +61 2 9999 1234');
+  });
+
+  test('H4. address renders exactly as the doctor saved it', () => {
+    renderWithSnapshot(makeSnapshot({ clinicAddress: '42 Wellness Ave, Sydney NSW 2000' }));
+    expect(contentText()).toContain('42 Wellness Ave, Sydney NSW 2000');
+  });
+
+  test('H5. clinic name is watermarked at 45° behind the content', () => {
+    renderWithSnapshot(makeSnapshot());
+    const calls = watermarkCalls('City Heart Clinic');
+    expect(calls.length).toBeGreaterThanOrEqual(1);
+    // Centered alignment — never left-aligned like body content
+    expect(calls[0][3].align).toBe('center');
+  });
+
+  test('H6. Maps link annotation uses the exact stored coordinates; raw URL never printed', () => {
+    renderWithSnapshot(makeSnapshot());
+    // Exactly one link annotation, targeting the stored coordinates
+    expect(linkCalls).toHaveLength(1);
+    const [, , , , opts] = linkCalls[0];
+    expect(opts.url).toBe('https://www.google.com/maps?q=-33.8688,151.2093');
+    // The visible address text — not the URL — is what the reader sees
+    expect(contentText()).not.toContain('https://www.google.com/maps');
+    expect(contentText()).not.toContain('maps?q=');
+  });
+
+  test('H6b. link URL derives from stored lat/lng even when a stale mapUrl differs', () => {
+    renderWithSnapshot(makeSnapshot({
+      clinicAddressMapUrl: 'https://www.google.com/maps?q=-99.9999,-99.9999',
+    }));
+    const [, , , , opts] = linkCalls[0];
+    // Exact stored coordinates win over any stored URL text
+    expect(opts.url).toBe('https://www.google.com/maps?q=-33.8688,151.2093');
+  });
+
+  test('H7. manual-only address renders as plain text with NO link annotation', () => {
+    renderWithSnapshot(makeSnapshot({
+      clinicAddressLat:    null,
+      clinicAddressLng:    null,
+      clinicAddressMapUrl: null,
+    }));
+    expect(contentText()).toContain('42 Wellness Ave, Sydney NSW 2000');
+    expect(linkCalls).toHaveLength(0);
+  });
+
+  test('H8. legacy snapshot without clinic data omits helpline/address and links', () => {
+    renderWithSnapshot(makeSnapshot({
+      hospitalClinicName:      '',
+      hospitalClinicHelpline:   '',
+      clinicAddress:            '',
+      clinicAddressLat:         null,
+      clinicAddressLng:         null,
+      clinicAddressMapUrl:     null,
+    }));
+    // No broken labels / fabricated values
+    expect(contentText()).not.toContain('Helpline:');
+    expect(contentText()).not.toContain('42 Wellness Ave');
+    expect(linkCalls).toHaveLength(0);
+    // No clinic-name watermark either — nothing was invented
+    expect(watermarkCalls('City Heart Clinic')).toHaveLength(0);
+  });
+});
+
+// ===========================================================================
+// L: Lab tests recommended section
+// ===========================================================================
+
+describe('L. Lab tests recommended section states', () => {
+
+  function renderWithNote(noteOverrides) {
+    return generateConsultationPdf(
+      makeApprovedConsultation({
+        note: {
+          chief_complaint: 'Persistent cough',
+          symptoms: ['cough'],
+          assessment: 'URTI',
+          ...noteOverrides,
+        },
+      }),
+      null
+    );
+  }
+
+  test('L1. section heading is present even for legacy notes without lab fields', () => {
+    renderWithNote({ lab_tests_recommended: undefined, lab_tests_not_applicable: undefined });
+    expect(contentText()).toContain('LAB TESTS RECOMMENDED');
+  });
+
+  test('L2. legacy note (fields absent) renders the explicit legacy message', () => {
+    renderWithNote({ lab_tests_recommended: undefined, lab_tests_not_applicable: undefined });
+    expect(contentText()).toContain('Not recorded for this consultation');
+  });
+
+  test('L3. approved test list renders each test with its approved wording', () => {
+    renderWithNote({
+      lab_tests_recommended: ['CBC', 'Urine analysis', 'Chest X-ray'],
+      lab_tests_not_applicable: null,
+    });
+    expect(contentText()).toContain('• CBC');
+    expect(contentText()).toContain('• Urine analysis');
+    expect(contentText()).toContain('• Chest X-ray');
+    expect(contentText()).not.toContain('Not recorded for this consultation');
+  });
+
+  test('L4. explicit "Not applicable" renders as Not applicable', () => {
+    renderWithNote({
+      lab_tests_recommended: [],
+      lab_tests_not_applicable: true,
+    });
+    expect(contentText()).toContain('Not applicable');
+    expect(contentText()).not.toContain('Not recorded for this consultation');
+  });
+
+  test('L5. "Not applicable" is never printed for a legacy record', () => {
+    renderWithNote({ lab_tests_recommended: undefined, lab_tests_not_applicable: undefined });
+    // The legacy state line exists, but never the N/A confirmation string
+    const naLine = textCalls.find((args) => args[0] === 'Not applicable');
+    expect(naLine).toBeUndefined();
+  });
+
+  test('L6. no lab test text is invented when none is stored', () => {
+    renderWithNote({ lab_tests_recommended: undefined, lab_tests_not_applicable: undefined });
+    // Only the heading and the legacy state line reference the section
+    const labRelated = textCalls
+      .map((args) => args[0])
+      .filter((t) => typeof t === 'string' && /lab|CBC|X-ray|urine/i.test(t));
+    expect(labRelated).toEqual(['LAB TESTS RECOMMENDED']);
+  });
+});
+
+// ===========================================================================
+// S: Doctor sign-off block
+// ===========================================================================
+
+describe('S. Doctor identity sign-off block', () => {
+
+  function renderWithSnapshot(snapshot) {
+    return generateConsultationPdf(
+      makeApprovedConsultation({ doctorSnapshot: snapshot }),
+      null
+    );
+  }
+
+  test('S1. snapshot doctor name appears in the sign-off block', () => {
+    renderWithSnapshot(makeSnapshot());
+    expect(contentText()).toContain('Dr. Alice Smith');
+  });
+
+  test('S2. bracketed qualifications — education descriptor appears', () => {
+    renderWithSnapshot(makeSnapshot());
+    expect(contentText()).toContain('(MBBS, MD — University of Sydney)');
+  });
+
+  test('S2b. education-only snapshot renders institution without invented qualifications', () => {
+    renderWithSnapshot(makeSnapshot({ qualifications: '' }));
+    expect(contentText()).toContain('(University of Sydney)');
+    expect(contentText()).not.toContain('MBBS, MD');
+  });
+
+  test('S3. specialty and experience appear as a sub-line when present', () => {
+    renderWithSnapshot(makeSnapshot());
+    expect(contentText()).toContain('General Practice · 10 years');
+  });
+
+  test('S4. no empty bracket line when qualifications and education are both absent', () => {
+    renderWithSnapshot(makeSnapshot({ qualifications: '', educationInstitution: '' }));
+    expect(contentText()).not.toMatch(/\(\s*\)/);
+    expect(contentText()).not.toContain('(');
+  });
+
+  test('S5. no sign-off name when the snapshot is missing entirely', () => {
+    renderWithSnapshot(null);
+    expect(contentText()).not.toContain('Dr. Alice Smith');
+    expect(contentText()).not.toContain('Self-reported qualifications');
+  });
+
+  test('S6. sign-off block sits right-aligned at the content margin', () => {
+    renderWithSnapshot(makeSnapshot());
+    const nameCall = textCalls.find((args) => args[0] === 'Dr. Alice Smith');
+    expect(nameCall).toBeDefined();
+    // x = right content margin, right-aligned
+    expect(nameCall[1]).toBe(190); // PAGE_W - MARGIN
+    expect(nameCall[3].align).toBe('right');
+  });
+});
+
+// ===========================================================================
+// M: Multi-page layout
+// ===========================================================================
+
+describe('M. Multi-page layout integrity', () => {
+
+  function renderLongConsultation(snapshot = makeSnapshot()) {
+    mockDoc.splitTextToSize.mockImplementation((str, _w) =>
+      String(str).split(' ').map((word) => word + ' ')
+    );
+    const longText = ('Long clinical narrative sentence. ').repeat(120);
+    return generateConsultationPdf(
+      makeApprovedConsultation({
+        doctorSnapshot: snapshot,
+        note: {
+          chief_complaint: longText,
+          history:         longText,
+          assessment:      longText,
+          follow_up:       longText,
+          symptoms:        ['cough'],
+          observations:    [],
+          medications_mentioned: [],
+          missing_information:  [],
+          uncertain_fields:     [],
+          lab_tests_recommended: ['CBC'],
+          lab_tests_not_applicable: null,
+        },
+      }),
+      makePatient()
+    );
+  }
+
+  test('M1. overflow adds pages and watermarks exactly once per page', () => {
+    renderLongConsultation();
+    expect(addPageCalls.length).toBeGreaterThanOrEqual(1);
+    const wm = watermarkCalls('City Heart Clinic');
+    // Page 1 watermark + one per newly added page
+    expect(wm.length).toBe(addPageCalls.length + 1);
+  });
+
+  test('M2. footer visits every page and prints Page i of N', () => {
+    renderLongConsultation();
+    const pages = addPageCalls.length + 1;
+    expect(setPageCalls.length).toBe(pages);
+    const pageLines = textCalls
+      .map((args) => args[0])
+      .filter((t) => typeof t === 'string' && /^Page \d+ of \d+$/.test(t));
+    expect(pageLines).toHaveLength(pages);
+    expect(pageLines).toContain(`Page 1 of ${pages}`);
+    expect(pageLines).toContain(`Page ${pages} of ${pages}`);
+  });
+
+  test('M3. lab tests section and sign-off are drawn exactly once across pages', () => {
+    renderLongConsultation();
+    const headings = textCalls
+      .map((args) => args[0])
+      .filter((t) => t === 'LAB TESTS RECOMMENDED');
+    expect(headings).toHaveLength(1);
+    const signOffs = textCalls
+      .map((args) => args[0])
+      .filter((t) => t === 'Dr. Alice Smith');
+    expect(signOffs).toHaveLength(1);
+    const bulletCbc = textCalls
+      .map((a) => a[0])
+      .filter((t) => typeof t === 'string' && /^• CBC\s*$/.test(t));
+    expect(bulletCbc).toHaveLength(1);
+  });
+});
+
+// ===========================================================================
+// I: Historical integrity
+// ===========================================================================
+
+describe('I. Historical integrity — snapshot is the sole identity source', () => {
+
+  /** Extract every snapshot-derived identity line from the captured text. */
+  function snapshotIdentityLines(snapshot) {
+    textCalls.length = 0;
+    generateConsultationPdf(
+      makeApprovedConsultation({ doctorSnapshot: snapshot }),
+      null
+    );
+    const needles = [
+      snapshot.hospitalClinicName,
+      `Helpline: ${snapshot.hospitalClinicHelpline}`,
+      snapshot.clinicAddress,
+      snapshot.fullName,
+      `(${[snapshot.qualifications, snapshot.educationInstitution].filter(Boolean).join(' — ')})`,
+    ].filter(Boolean);
+    return textCalls
+      .map((args) => args[0])
+      .filter((t) => typeof t === 'string' && needles.includes(t));
+  }
+
+  test('I1. identical stored snapshot → identical identity output, regardless of live profile noise', () => {
+    const stored = makeSnapshot();
+    const linesA = snapshotIdentityLines(stored);
+
+    // Second export: same consultation payload but carrying unrelated
+    // live-profile-looking fields elsewhere on the object.
+    textCalls.length = 0;
+    generateConsultationPdf(
+      makeApprovedConsultation({
+        doctorSnapshot: { ...stored },
+        liveDoctorProfile: { hospitalClinicName: 'New Renamed Clinic', fullName: 'Dr. Someone Else' },
+      }),
+      null
+    );
+    const linesB = textCalls
+      .map((args) => args[0])
+      .filter((t) => typeof t === 'string' && linesA.includes(t));
+
+    expect(linesB.length).toBe(linesA.length);
+    expect(linesB).toEqual(linesA);
+    // The live-profile values never leak into the document
+    expect(linesB).not.toContain('New Renamed Clinic');
+    expect(linesB).not.toContain('Dr. Someone Else');
+  });
+
+  test('I2. changing the stored snapshot changes the header output (snapshot is the source)', () => {
+    const linesOld = snapshotIdentityLines(makeSnapshot());
+    const linesNew = snapshotIdentityLines(
+      makeSnapshot({ hospitalClinicName: 'Rewritten Clinic Name' })
+    );
+    expect(linesNew).toContain('Rewritten Clinic Name');
+    expect(linesOld).not.toContain('Rewritten Clinic Name');
+    // Snapshot change is reflected only because the snapshot itself changed
+    expect(linesNew).not.toEqual(linesOld);
   });
 });
