@@ -53,7 +53,15 @@ const NOTE_TOOL_SPEC = {
     'Typical fields to check: patient name, age, sex, chief complaint, duration, history, ' +
     'observations, assessment, medications, follow-up. ' +
 
-    '(9) Do NOT diagnose, prescribe, recommend treatment, or make medical decisions.',
+    '(9) Do NOT diagnose, prescribe, recommend treatment, or make medical decisions. ' +
+
+    '(10) LAB TESTS RECOMMENDED: Extract only tests that the clinician EXPLICITLY orders ' +
+    'or recommends for the patient in the CURRENT consultation (e.g. "I want you to get a ' +
+    'CBC", "please order a chest X-ray", "we need to do a urine test"). ' +
+    'Do NOT extract tests merely mentioned as part of the patient\'s medical history or ' +
+    'previous investigations (e.g. "my last CBC was normal"). ' +
+    'Do NOT infer or invent tests based on symptoms, diagnosis, or medical knowledge. ' +
+    'Use [] if no test is explicitly ordered or recommended.',
 
   inputSchema: {
     json: {
@@ -178,12 +186,29 @@ const NOTE_TOOL_SPEC = {
             'Field names where the value is genuinely ambiguous or only partially stated. ' +
             'Only include when the transcript is genuinely unclear. Use [] if nothing is uncertain.',
         },
+
+        lab_tests_recommended: {
+          type: 'array',
+          items: { type: 'string' },
+          description:
+            'Specific laboratory tests or investigations EXPLICITLY ordered or recommended ' +
+            'by a clinician in the CURRENT consultation. ' +
+            'Examples: "CBC", "complete blood count", "urine test", "chest X-ray", ' +
+            '"blood glucose", "LFT", "ECG". ' +
+            'ONLY include if a clinician EXPLICITLY ordered or recommended the test for ' +
+            'the patient in this consultation. ' +
+            'Do NOT include tests mentioned as part of the patient\'s medical history or ' +
+            'previous results (e.g. "my last blood test was normal" is NOT an order). ' +
+            'Do NOT infer or invent tests from symptoms, diagnosis, or medical knowledge. ' +
+            'A patient asking for tests is NOT a clinician order. ' +
+            'Use [] if no test is explicitly ordered or recommended.',
+        },
       },
 
       required: [
         'patient', 'chief_complaint', 'symptoms', 'duration', 'history',
         'observations', 'assessment', 'medications_mentioned', 'follow_up',
-        'missing_information', 'uncertain_fields',
+        'missing_information', 'uncertain_fields', 'lab_tests_recommended',
       ],
     },
   },
@@ -219,6 +244,10 @@ const SYSTEM_PROMPT = [
       'do NOT flag age as missing. If chief_complaint was constructed from symptoms, ' +
       'do NOT flag it as missing.' +
       '\n9. NEVER invent, infer, diagnose, prescribe, or recommend treatment.' +
+      '\n10. LAB TESTS RECOMMENDED: Only include tests a clinician EXPLICITLY orders or ' +
+      'recommends in the current consultation. ' +
+      'Do NOT include tests mentioned as historical results or by the patient. ' +
+      'Do NOT infer tests from symptoms. Use [] if no test is explicitly ordered.' +
 
       '\n\nCall the extract_clinical_note tool with exactly what was stated.',
   },
@@ -377,6 +406,10 @@ function normalizeNote(raw) {
     follow_up:             normalizeString(raw.follow_up),
     // uncertain_fields comes from the model (can be empty)
     uncertain_fields:      normalizeArray(raw.uncertain_fields),
+    // lab_tests_recommended — explicitly ordered/recommended tests only;
+    // never inferred. AI returns [] when no tests ordered.
+    // lab_tests_not_applicable is a doctor UI decision, never from AI.
+    lab_tests_recommended: normalizeArray(raw.lab_tests_recommended),
   }
 
   // Step 2 — recompute missing_information deterministically
@@ -482,6 +515,7 @@ function serializeNoteForPrompt(note, label) {
   lines.push(`  Assessment: ${str(note.assessment)}`);
   lines.push(`  Medications mentioned: ${arr(note.medications_mentioned)}`);
   lines.push(`  Follow-up: ${str(note.follow_up)}`);
+  lines.push(`  Lab tests recommended: ${arr(note.lab_tests_recommended)}`);
 
   return lines.join('\n');
 }

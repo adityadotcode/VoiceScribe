@@ -22,6 +22,42 @@ const NoteSchema = new mongoose.Schema(
     follow_up:             { type: String, default: '' },
     missing_information:   { type: [String], default: [] },
     uncertain_fields:      { type: [String], default: [] },
+
+    // ── Lab tests recommended ─────────────────────────────────────────────
+    //
+    // Represents the doctor's final, explicit decision about lab tests for
+    // this consultation.  Exactly one of the two states below is active on
+    // an approved consultation:
+    //
+    //   lab_tests_recommended   — non-empty array: specific tests ordered
+    //   lab_tests_not_applicable — true: doctor confirmed no tests applicable
+    //
+    // A null/undefined lab_tests_not_applicable with an empty
+    // lab_tests_recommended means the doctor has NOT yet resolved this
+    // section — approval is blocked in this unresolved state.
+    //
+    // Backward compatibility: existing consultations without these fields
+    // have both defaulting to their schema defaults ([] and null).  They
+    // are treated as "unresolved" but approval is NOT retroactively blocked
+    // because the validation gate only fires during the approval transition,
+    // not on existing approved documents.
+    //
+    // AI extraction seeds lab_tests_recommended only when the doctor
+    // explicitly orders or recommends a test in the transcript.  The model
+    // never infers tests from symptoms or history.
+    lab_tests_recommended: {
+      type:    [String],
+      default: [],
+    },
+
+    // Set to true only when the doctor explicitly selects "Not applicable"
+    // in the review UI.  Null (the default) means the section has not been
+    // resolved.  False is not used — null and false are treated identically
+    // by the backend as "unresolved".
+    lab_tests_not_applicable: {
+      type:    Boolean,
+      default: null,
+    },
   },
   { _id: false }
 );

@@ -142,6 +142,22 @@ async function createConsultation(req, res) {
     });
   }
 
+  // Lab tests section must be explicitly resolved before approval.
+  // "Resolved" means either:
+  //   (a) lab_tests_recommended contains at least one entry, OR
+  //   (b) lab_tests_not_applicable is strictly true.
+  // An empty list combined with a non-true not_applicable flag is unresolved.
+  if (status === 'approved') {
+    const hasTests      = Array.isArray(note?.lab_tests_recommended) && note.lab_tests_recommended.length > 0;
+    const notApplicable = note?.lab_tests_not_applicable === true;
+    if (!hasTests && !notApplicable) {
+      return res.status(400).json({
+        success: false,
+        message: 'Lab tests section must be resolved before approving: add at least one recommended test or select "Not applicable".',
+      });
+    }
+  }
+
   // ── Recording consent required when a transcript is present ──────────
   // A non-empty transcript means audio was recorded and processed.
   // The doctor must have confirmed patient consent before recording started,
@@ -361,6 +377,18 @@ async function updateConsultation(req, res) {
       success: false,
       message: 'chief_complaint is required when approving a consultation.',
     });
+  }
+
+  // Lab tests section must be resolved before approving (same rule as createConsultation).
+  if (status === 'approved') {
+    const hasTests      = Array.isArray(note?.lab_tests_recommended) && note.lab_tests_recommended.length > 0;
+    const notApplicable = note?.lab_tests_not_applicable === true;
+    if (!hasTests && !notApplicable) {
+      return res.status(400).json({
+        success: false,
+        message: 'Lab tests section must be resolved before approving: add at least one recommended test or select "Not applicable".',
+      });
+    }
   }
 
   try {
