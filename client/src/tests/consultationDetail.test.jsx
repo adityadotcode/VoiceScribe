@@ -575,6 +575,10 @@ function makeCorrectionDraft(overrides = {}) {
       follow_up:             'Return in 2 weeks',
       missing_information:   [],
       uncertain_fields:      [],
+      // Lab tests section resolved (Prompt 2 gate) — the draft was approved
+      // through the review workflow, so the approval panel starts resolved.
+      lab_tests_recommended: ['CBC'],
+      lab_tests_not_applicable: null,
     },
     ...overrides,
   });
@@ -1362,5 +1366,138 @@ describe('27. Phase 6B — existing behavior is unaffected', () => {
     expect(
       screen.getByRole('button', { name: /export pdf/i })
     ).toBeInTheDocument();
+  });
+});
+
+// ===========================================================================
+// 28. Correction approval panel — lab tests resolution gate (Prompt 2 audit)
+//
+// A correction created from a LEGACY consultation stores
+// lab_tests_recommended: [] and lab_tests_not_applicable: null.  The backend
+// approval PUT rejects that unresolved state, so the inline approval panel
+// must let the doctor resolve the section and must forward the resolved
+// values with the approval note — never silently converting the legacy
+// state into "Not applicable".
+// ===========================================================================
+describe('28. Correction approval — lab tests resolution', () => {
+
+  /** Render a legacy-sourced correction draft (note has NO lab fields). */
+  async function renderLegacyCorrectionDraft() {
+    apiGetConsultation.mockResolvedValue({
+      success: true,
+      consultation: makeConsultation({
+        status:      'draft',
+        approvedAt:  null,
+        correctionOf: 'orig0000000000000000000000',
+        supersededBy: null,
+        note: {
+          // Deliberately lab-fields-absent legacy note
+          chief_complaint: 'Persistent cough',
+          symptoms: ['cough'],
+          assessment: 'Likely viral URTI',
+          follow_up: 'Return in 1 week',
+        },
+      }),
+    });
+    apiApproveConsultation.mockResolvedValue({ success: true });
+    renderDetailPage();
+    // Wait on the unique approval-panel region (the phrase "Correction draft"
+    // matches both the page title and the banner, so it cannot be used here).
+    await waitFor(() =>
+      expect(screen.getByRole('region', { name: /approve correction/i })).toBeInTheDocument()
+    );
+    await screen.findByRole('textbox', { name: /lab tests recommended/i });
+  }
+
+  test('28a. unresolved legacy lab state blocks the approve button and shows guidance', async () => {
+    await renderLegacyCorrectionDraft();
+
+    expect(screen.getByText(/resolve the lab tests section/i)).toBeInTheDocument();
+    const approveBtn = screen.getByRole('button', { name: /approve correction/i });
+    expect(approveBtn).toBeDisabled();
+    expect(apiApproveConsultation).not.toHaveBeenCalled();
+  });
+
+  test('28b. adding tests enables approval; PUT payload carries the resolved list', async () => {
+    await renderLegacyCorrectionDraft();
+
+    await userEvent.type(
+      screen.getByRole('textbox', { name: /lab tests recommended/i }),
+      'CBC, Chest X-ray'
+    );
+
+    const approveBtn = screen.getByRole('button', { name: /approve correction/i });
+    expect(approveBtn).not.toBeDisabled();
+    await userEvent.click(approveBtn);
+
+    const confirmBtn = await screen.findByRole('button', { name: /confirm — approve correction/i });
+    await userEvent.click(confirmBtn);
+
+    await waitFor(() => expect(apiApproveConsultation).toHaveBeenCalledTimes(1));
+    const [sentId, sentNote] = apiApproveConsultation.mock.calls[0];
+    expect(sentId).toBe(CONSULT_ID);
+    expect(sentNote.lab_tests_recommended).toEqual(['CBC', 'Chest X-ray']);
+    expect(sentNote.lab_tests_not_applicable).toBeNull();
+    // Untouched clinical content is preserved in the payload
+    expect(sentNote.chief_complaint).toBe('Persistent cough');
+  });
+
+  test('28c. explicit "Not applicable" resolves approval and clears the test list', async () => {
+    await renderLegacyCorrectionDraft();
+
+    const input = screen.getByRole('textbox', { name: /lab tests recommended/i });
+    await userEvent.type(input, 'CBC');
+    // Selecting N/A must clear the entered tests (mutual exclusion)
+    await userEvent.click(screen.getByRole('checkbox', { name: /not applicable/i }));
+    expect(input).toHaveValue('');
+
+    await userEvent.click(screen.getByRole('button', { name: /approve correction/i }));
+    const confirmBtn = await screen.findByRole('button', { name: /confirm — approve correction/i });
+    await userEvent.click(confirmBtn);
+
+    await waitFor(() => expect(apiApproveConsultation).toHaveBeenCalledTimes(1));
+    const [, sentNote] = apiApproveConsultation.mock.calls[0];
+    expect(sentNote.lab_tests_not_applicable).toBe(true);
+    expect(sentNote.lab_tests_recommended).toEqual([]);
+  });
+
+  test('28d. already-resolved correction note seeds the controls and approves unchanged', async () => {
+    apiGetConsultation.mockResolvedValue({
+      success: true,
+      consultation: makeConsultation({
+        status:      'draft',
+        approvedAt:  null,
+        correctionOf: 'orig0000000000000000000000',
+        supersededBy: null,
+        note: {
+          chief_complaint: 'Persistent cough',
+          symptoms: ['cough'],
+          assessment: 'Likely viral URTI',
+          follow_up: 'Return in 1 week',
+          lab_tests_recommended: ['CBC', 'Urine analysis'],
+          lab_tests_not_applicable: null,
+        },
+      }),
+    });
+    apiApproveConsultation.mockResolvedValue({ success: true });
+    renderDetailPage();
+    await waitFor(() =>
+      expect(screen.getByRole('textbox', { name: /lab tests recommended/i })).toBeInTheDocument()
+    );
+
+    expect(screen.getByRole('textbox', { name: /lab tests recommended/i }))
+      .toHaveValue('CBC, Urine analysis');
+    expect(screen.getByRole('button', { name: /approve correction/i })).not.toBeDisabled();
+
+    await userEvent.click(screen.getByRole('button', { name: /approve correction/i }));
+    await userEvent.click(
+      await screen.findByRole('button', { name: /confirm — approve correction/i })
+    );
+
+    await waitFor(() => expect(apiApproveConsultation).toHaveBeenCalledTimes(1));
+    const [, sentNote] = apiApproveConsultation.mock.calls[0];
+    // Approved wording preserved verbatim — nothing re-derived
+    expect(sentNote.lab_tests_recommended).toEqual(['CBC', 'Urine analysis']);
+    expect(sentNote.lab_tests_not_applicable).toBeNull();
   });
 });
