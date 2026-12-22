@@ -520,6 +520,62 @@ describe('H. Clinic header, watermark, and Maps hyperlink', () => {
     expect(linkCalls).toHaveLength(0);
   });
 
+  // ── Coordinate-gated linking regressions ────────────────────────────────
+
+  test('H7b. missing coordinates + populated clinicAddressMapUrl produce NO hyperlink', () => {
+    renderWithSnapshot(makeSnapshot({
+      clinicAddressLat:    null,
+      clinicAddressLng:    null,
+      // Stale/inconsistent stored URL must never substitute for coordinates.
+      clinicAddressMapUrl: 'https://www.google.com/maps?q=-99.9999,-99.9999',
+    }));
+    // Address still renders as ordinary, non-clickable text
+    expect(contentText()).toContain('42 Wellness Ave, Sydney NSW 2000');
+    expect(linkCalls).toHaveLength(0);
+  });
+
+  test('H7c. incomplete coordinates (lat only) produce NO hyperlink', () => {
+    renderWithSnapshot(makeSnapshot({
+      clinicAddressLat:    -33.8688,
+      clinicAddressLng:    null,
+      clinicAddressMapUrl: 'https://www.google.com/maps?q=-33.8688,0',
+    }));
+    expect(contentText()).toContain('42 Wellness Ave, Sydney NSW 2000');
+    expect(linkCalls).toHaveLength(0);
+  });
+
+  test('H7d. invalid coordinates (out-of-range / non-numeric / empty string) produce NO hyperlink', () => {
+    const invalidVariants = [
+      { clinicAddressLat: 95,          clinicAddressLng: 151.2093 },  // lat out of range
+      { clinicAddressLat: -33.8688,   clinicAddressLng: 181 },       // lng out of range
+      { clinicAddressLat: 'not-a-num', clinicAddressLng: 151.2093 },  // non-numeric
+      { clinicAddressLat: NaN,         clinicAddressLng: 151.2093 },  // NaN
+      { clinicAddressLat: '',          clinicAddressLng: 151.2093 },  // empty string
+    ];
+    for (const variant of invalidVariants) {
+      linkCalls.length = 0;
+      textCalls.length = 0;
+      renderWithSnapshot(makeSnapshot({
+        ...variant,
+        clinicAddressMapUrl: 'https://www.google.com/maps?q=-99.9999,-99.9999',
+      }));
+      // Address text itself remains unchanged and visible in every variant
+      expect(contentText()).toContain('42 Wellness Ave, Sydney NSW 2000');
+      expect(linkCalls).toHaveLength(0);
+    }
+  });
+
+  test('H7e. boundary-valid coordinates still produce the exact coordinate link', () => {
+    renderWithSnapshot(makeSnapshot({
+      clinicAddressLat: -90,
+      clinicAddressLng:  180,
+      clinicAddressMapUrl: 'https://www.google.com/maps?q=0,0',
+    }));
+    expect(linkCalls).toHaveLength(1);
+    const [, , , , opts] = linkCalls[0];
+    expect(opts.url).toBe('https://www.google.com/maps?q=-90,180');
+  });
+
   test('H8. legacy snapshot without clinic data omits helpline/address and links', () => {
     renderWithSnapshot(makeSnapshot({
       hospitalClinicName:      '',

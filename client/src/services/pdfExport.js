@@ -18,12 +18,14 @@
  *
  *   • Clinic header — hospital/clinic name as the document heading,
  *     followed by helpline and address.  The address is rendered exactly as
- *     the doctor saved it.  When the snapshot carries map coordinates
- *     (doctor picked the location on Google Maps) the address block is
- *     wrapped in a genuine PDF link annotation (doc.link) pointing at the
- *     EXACT stored latitude/longitude — never a generic name search.  The
- *     raw URL is never printed.  Manual-only addresses render as plain
- *     text with no link.
+ *     the doctor saved it.  When the snapshot carries VALID map coordinates
+ *     (both finite and within their ranges) the address block is wrapped in
+ *     a genuine PDF link annotation (doc.link) whose URL is generated
+ *     directly from those exact stored coordinates — never a generic name
+ *     search and never a stored clinicAddressMapUrl fallback.  The raw URL
+ *     is never printed.  Addresses without valid coordinates — manual
+ *     entry, or a stale/inconsistent stored map URL — render as plain text
+ *     with no link.
  *
  *   • Patient / Consultation / Clinical Note — unchanged content and
  *     wording; only the layout was redesigned.
@@ -111,18 +113,31 @@ const ENCOUNTER_LABELS = {
   upload:       'File upload',
 };
 
-/** Exact Google Maps URL for stored coordinates — never a name search. */
+/**
+ * Google Maps destination — derived ONLY from valid stored coordinates.
+ *
+ * The address becomes clickable exclusively when BOTH clinicAddressLat and
+ * clinicAddressLng are present and parse to finite numbers within their
+ * allowed ranges (lat −90..90, lng −180..180).  The URL is generated
+ * directly from those coordinates.
+ *
+ * clinicAddressMapUrl is NEVER used as a fallback: a snapshot with missing
+ * coordinates but a leftover/inconsistent stored map URL renders the
+ * address as ordinary, non-clickable text.  Manual-only addresses behave
+ * identically.
+ */
+function validCoordinate(raw, min, max) {
+  if (raw === null || raw === undefined || raw === '') return false;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= min && n <= max;
+}
+
 function buildMapUrl(snapshot) {
-  const lat = snapshot?.clinicAddressLat;
-  const lng = snapshot?.clinicAddressLng;
-  if (lat != null && lng != null) {
-    return `https://www.google.com/maps?q=${lat},${lng}`;
-  }
-  // Legacy safety: coordinates missing but a derived URL was stored.
-  if (typeof snapshot?.clinicAddressMapUrl === 'string' && snapshot.clinicAddressMapUrl) {
-    return snapshot.clinicAddressMapUrl;
-  }
-  return null;
+  const latRaw = snapshot?.clinicAddressLat;
+  const lngRaw = snapshot?.clinicAddressLng;
+  if (!validCoordinate(latRaw, -90, 90))   return null;
+  if (!validCoordinate(lngRaw, -180, 180)) return null;
+  return `https://www.google.com/maps?q=${Number(latRaw)},${Number(lngRaw)}`;
 }
 
 // ---------------------------------------------------------------------------

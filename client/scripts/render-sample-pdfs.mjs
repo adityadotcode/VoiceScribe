@@ -171,6 +171,31 @@ const SAMPLES = [
     },
   },
   {
+    file: 'sample-no-coords-stale-mapurl.pdf',
+    consultation: baseConsultation({
+      doctorSnapshot: {
+        ...SNAPSHOT_MAP,
+        // Coordinates missing but an old/inconsistent map URL remains stored:
+        // the address must render as ordinary non-clickable text.
+        clinicAddressLat: null,
+        clinicAddressLng: null,
+        clinicAddressMapUrl: 'https://example.com/stale-map-link',
+      },
+      note: NOTE_WITH_TESTS,
+    }),
+    patient: PATIENT,
+    expect: {
+      pagesMin: 1,
+      mapsUrl: null,
+      uriCount: 0,
+      clinicName: 'City Heart Clinic',
+      labWords: ['CBC'],
+      labState: null,
+      addressText: '42 Wellness Ave, Sydney NSW 2000',
+      staleNeedle: 'example.com/stale-map-link',
+    },
+  },
+  {
     file: 'sample-legacy-record.pdf',
     consultation: baseConsultation({
       // Pre-snapshot-era record: only a doctor name was recoverable.
@@ -259,6 +284,10 @@ for (const sample of SAMPLES) {
   } else {
     check('no Maps URL embedded anywhere', occurrences(buf, 'google.com/maps') === 0);
     check('no /URI annotation embedded', occurrences(buf, '/URI') === 0);
+    if (sample.expect.staleNeedle) {
+      check('stale stored mapUrl never embedded anywhere',
+        occurrences(buf, sample.expect.staleNeedle) === 0);
+    }
   }
 
   // Address text renders as readable text (never as the raw URL)
