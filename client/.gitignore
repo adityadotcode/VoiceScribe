@@ -22,3 +22,6 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Rendered PDF verification artifacts (client/scripts/render-sample-pdfs.mjs)
+/tmp-pdf-samples
