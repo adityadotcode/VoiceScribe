@@ -534,7 +534,7 @@ describe('S. Doctor snapshot at approval', () => {
     const res = await request(app)
       .put(`/api/consultations/${CID}`)
       .set('Authorization', `Bearer ${TOKEN_A}`)
-      .send({ status: 'approved', note: { chief_complaint: 'Cough', symptoms: [] } });
+      .send({ status: 'approved', note: { chief_complaint: 'Cough', symptoms: [], lab_tests_not_applicable: true } });
 
     expect(res.status).toBe(200);
     expect(draft.save).toHaveBeenCalled();
@@ -571,7 +571,7 @@ describe('S. Doctor snapshot at approval', () => {
     const res = await request(app)
       .put(`/api/consultations/${CID}`)
       .set('Authorization', `Bearer ${TOKEN_A}`)
-      .send({ status: 'approved', note: { chief_complaint: 'Headache', symptoms: [] } });
+      .send({ status: 'approved', note: { chief_complaint: 'Headache', symptoms: [], lab_tests_not_applicable: true } });
 
     expect(res.status).toBe(200);
     expect(draft.doctorSnapshot.fullName).toBe('Dr. Bob');
@@ -656,7 +656,7 @@ describe('S. Doctor snapshot at approval', () => {
     const res = await request(app)
       .put(`/api/consultations/${CID}`)
       .set('Authorization', `Bearer ${TOKEN_A}`)
-      .send({ status: 'approved', note: { chief_complaint: 'Cough', symptoms: [] } });
+      .send({ status: 'approved', note: { chief_complaint: 'Cough', symptoms: [], lab_tests_not_applicable: true } });
 
     expect(res.status).toBe(200);
     expect(draft.save).toHaveBeenCalled();
@@ -687,7 +687,7 @@ describe('S. Doctor snapshot at approval', () => {
     const res = await request(app)
       .put(`/api/consultations/${CID}`)
       .set('Authorization', `Bearer ${TOKEN_A}`)
-      .send({ status: 'approved', note: { chief_complaint: 'Review', symptoms: [] } });
+      .send({ status: 'approved', note: { chief_complaint: 'Review', symptoms: [], lab_tests_not_applicable: true } });
 
     expect(res.status).toBe(200);
     expect(draft.doctorSnapshot.educationInstitution).toBe('University of Melbourne');
@@ -723,7 +723,7 @@ describe('S. Doctor snapshot at approval', () => {
     const res = await request(app)
       .put(`/api/consultations/${CID}`)
       .set('Authorization', `Bearer ${TOKEN_A}`)
-      .send({ status: 'approved', note: { chief_complaint: 'Check', symptoms: [] } });
+      .send({ status: 'approved', note: { chief_complaint: 'Check', symptoms: [], lab_tests_not_applicable: true } });
 
     expect(res.status).toBe(200);
     expect(draft.doctorSnapshot.clinicAddress).toBe('1 Manual St, typed by hand');

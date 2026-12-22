@@ -454,15 +454,11 @@ describe('C. Correction chain — lab tests preserved and enforced', () => {
 
   test('C1. createCorrection copies lab_tests_recommended to the correction draft', async () => {
     const source = makeApproved({
-      _id:         { toString: () => CID_1 },
       status:      'approved',
       supersededBy: null,
       correctionOf: null,
       note: makeNote({ lab_tests_recommended: ['CBC', 'urine culture'] }),
-      toObject: undefined, // force the note.toObject?.()?? fallback
     });
-    // note needs toObject for the copy
-    source.note = { ...makeNote({ lab_tests_recommended: ['CBC', 'urine culture'] }), toObject: undefined };
 
     Consultation.findOne.mockResolvedValueOnce(source);
 
@@ -571,7 +567,11 @@ describe('B. Backward compatibility — older consultations without lab_tests fi
         // No lab_tests_recommended, no lab_tests_not_applicable
       },
     };
-    Consultation.findOne.mockResolvedValueOnce(oldConsultation);
+    // getConsultation calls Consultation.findOne({...}).lean() — the mock must
+    // return a chainable object whose .lean() resolves the document.
+    Consultation.findOne.mockReturnValueOnce({
+      lean: () => Promise.resolve(oldConsultation),
+    });
 
     const res = await request(app)
       .get(`/api/consultations/${CID_1}`)

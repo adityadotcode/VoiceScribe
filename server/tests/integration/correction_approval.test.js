@@ -292,7 +292,7 @@ describe('Phase 5D — Approval flow', () => {
       .set('Authorization', `Bearer ${tokenA}`)
       .send({
         status: 'approved',
-        note:   { chief_complaint: 'Cough', symptoms: [], medications_mentioned: [] },
+        note:   { chief_complaint: 'Cough', symptoms: [], medications_mentioned: [], lab_tests_not_applicable: true },
       });
 
     expect(res.status).toBe(200);
@@ -312,7 +312,7 @@ describe('Phase 5D — Approval flow', () => {
       .set('Authorization', `Bearer ${tokenA}`)
       .send({
         status: 'approved',
-        note:   { chief_complaint: 'Corrected cough', symptoms: [], medications_mentioned: [] },
+        note:   { chief_complaint: 'Corrected cough', symptoms: [], medications_mentioned: [], lab_tests_not_applicable: true },
       });
 
     expect(res.status).toBe(200);
@@ -331,7 +331,7 @@ describe('Phase 5D — Approval flow', () => {
       .set('Authorization', `Bearer ${tokenA}`)
       .send({
         status: 'approved',
-        note:   { chief_complaint: 'Corrected cough', symptoms: [], medications_mentioned: [] },
+        note:   { chief_complaint: 'Corrected cough', symptoms: [], medications_mentioned: [], lab_tests_not_applicable: true },
       });
 
     // approvedAt must be a Date, approvedBy must be the requesting user's ID
@@ -349,7 +349,7 @@ describe('Phase 5D — Approval flow', () => {
       .set('Authorization', `Bearer ${tokenA}`)
       .send({
         status: 'approved',
-        note:   { chief_complaint: 'Corrected cough', symptoms: [], medications_mentioned: [] },
+        note:   { chief_complaint: 'Corrected cough', symptoms: [], medications_mentioned: [], lab_tests_not_applicable: true },
       });
 
     // The controller must not clear or alter correctionOf
@@ -374,7 +374,7 @@ describe('Phase 5D — Approval flow', () => {
       .set('Authorization', `Bearer ${tokenA}`)
       .send({
         status: 'approved',
-        note:   { chief_complaint: 'Cough', symptoms: [], medications_mentioned: [] },
+        note:   { chief_complaint: 'Cough', symptoms: [], medications_mentioned: [], lab_tests_not_applicable: true },
       });
 
     expect(res.status).toBe(409);
@@ -394,7 +394,7 @@ describe('Phase 5D — Approval flow', () => {
       .set('Authorization', `Bearer ${tokenA}`)
       .send({
         status: 'approved',
-        note:   { chief_complaint: 'Corrected cough', symptoms: [], medications_mentioned: [] },
+        note:   { chief_complaint: 'Corrected cough', symptoms: [], medications_mentioned: [], lab_tests_not_applicable: true },
       });
 
     // PUT never touches supersededBy; it must still be null

@@ -196,8 +196,28 @@ function renderDetailPage(id = CONSULT_ID) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  localStorage.clear();
   apiGetPatient.mockResolvedValue({ success: true, patient: null });
 });
+
+// The three approval-checklist phrases — used to target those checkboxes
+// precisely (never the lab-tests "Not applicable" checkbox).
+const CHECKLIST_PHRASES = [
+  /reviewed the extracted information/i,
+  /verified that the important fields/i,
+  /documentation assistance only/i,
+];
+
+async function checkAllChecklistItems() {
+  for (const phrase of CHECKLIST_PHRASES) {
+    const box = screen.getByRole('checkbox', { name: phrase });
+    if (!box.checked) await userEvent.click(box);
+  }
+}
+
+async function clickApprove() {
+  await userEvent.click(screen.getByRole('button', { name: /approve & finalize/i }));
+}
 
 // ===========================================================================
 // A — ClinicalNoteReview: LabTestsSection UI
@@ -305,27 +325,6 @@ describe('A. ClinicalNoteReview — LabTestsSection UI', () => {
 
 describe('B. ClinicalNoteReview — approval blocking', () => {
 
-  /**
-   * To trigger the approve flow we need:
-   * - A note with chief_complaint filled in
-   * - All 3 checklist items checked
-   * - Then click "Approve & finalize"
-   *
-   * The apiFetch mock is used for the actual save call.
-   */
-  async function fillChecklistAndApprove() {
-    const checkboxes = screen.getAllByRole('checkbox');
-    // The last 3 checkboxes are the approval checklist items
-    // (the N/A checkbox is first; then the 3 checklist items come after)
-    const checklistBoxes = checkboxes.filter(
-      (el) => !el.getAttribute('aria-label')?.includes('Not applicable')
-    );
-    for (const cb of checklistBoxes) {
-      if (!cb.checked) await userEvent.click(cb);
-    }
-    await userEvent.click(screen.getByRole('button', { name: /approve & finalize/i }));
-  }
-
   test('B1. approve blocked when section unresolved — button disabled until checklist complete', () => {
     renderReview({ lab_tests_recommended: [], lab_tests_not_applicable: null });
     // The "Approve & finalize" button is disabled until all checklist items are checked
@@ -335,7 +334,8 @@ describe('B. ClinicalNoteReview — approval blocking', () => {
   test('B4. validation message shown when unresolved and approve clicked (after checklist)', async () => {
     renderReview({ lab_tests_recommended: [], lab_tests_not_applicable: null });
 
-    await fillChecklistAndApprove();
+    await checkAllChecklistItems();
+    await clickApprove();
 
     await waitFor(() =>
       expect(screen.getByRole('alert')).toHaveTextContent(/lab tests/i)
@@ -353,15 +353,12 @@ describe('B. ClinicalNoteReview — approval blocking', () => {
 
     renderReview({ lab_tests_recommended: ['CBC'], lab_tests_not_applicable: null });
 
-    await fillChecklistAndApprove();
+    await checkAllChecklistItems();
+    await clickApprove();
 
-    // No "lab tests" validation error
-    await waitFor(() => {
-      const alerts = screen.queryAllByRole('alert');
-      alerts.forEach((a) => {
-        expect(a.textContent).not.toMatch(/lab tests/i);
-      });
-    });
+    await waitFor(() =>
+      expect(screen.getByText(/approved and saved/i)).toBeInTheDocument()
+    );
     expect(apiFetch).toHaveBeenCalled();
   });
 
@@ -378,14 +375,18 @@ describe('B. ClinicalNoteReview — approval blocking', () => {
     // Select N/A first
     await userEvent.click(screen.getByRole('checkbox', { name: /not applicable/i }));
 
-    await fillChecklistAndApprove();
+    await checkAllChecklistItems();
+    await clickApprove();
 
-    await waitFor(() => {
-      const alerts = screen.queryAllByRole('alert');
-      alerts.forEach((a) => {
-        expect(a.textContent).not.toMatch(/lab tests/i);
-      });
-    });
+    await waitFor(() =>
+      expect(screen.getByText(/approved and saved/i)).toBeInTheDocument()
+    );
+
+    // No lab-tests validation error was surfaced
+    const labAlerts = screen
+      .queryAllByRole('alert')
+      .filter((el) => el.textContent?.match(/lab tests/i));
+    expect(labAlerts).toHaveLength(0);
     expect(apiFetch).toHaveBeenCalled();
   });
 
@@ -393,29 +394,32 @@ describe('B. ClinicalNoteReview — approval blocking', () => {
     renderReview({ lab_tests_recommended: [], lab_tests_not_applicable: null });
 
     // Trigger the validation error
-    await fillChecklistAndApprove();
+    await checkAllChecklistItems();
+    await clickApprove();
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/lab tests/i));
 
-    // Now add a test to resolve the section
+    // Resolve the section: add a test and type its name
     await userEvent.click(screen.getByRole('button', { name: /\+ add lab test/i }));
     await userEvent.type(screen.getByRole('textbox', { name: /lab test 1/i }), 'CBC');
 
-    // Try to approve again — the lab tests error should not appear (note: the
-    // approval may still fail due to the apiFetch mock returning nothing, but
-    // the lab tests validation message should clear or not be reintroduced
-    // before the apiFetch is called)
+    // Approve again — must succeed this time
     apiFetch.mockResolvedValueOnce({
-      json: async () => ({ success: true, consultation: { _id: CONSULT_ID, status: 'approved', note: makeNote() } }),
+      json: async () => ({
+        success: true,
+        consultation: { _id: CONSULT_ID, status: 'approved', note: makeNote() },
+      }),
     });
-    await userEvent.click(screen.getByRole('button', { name: /approve & finalize/i }));
+    await clickApprove();
 
-    // After re-attempt with a resolved section, no lab-tests alert
-    await waitFor(() => {
-      const labAlerts = screen
-        .queryAllByRole('alert')
-        .filter((el) => el.textContent?.match(/lab tests/i));
-      expect(labAlerts).toHaveLength(0);
-    });
+    await waitFor(() =>
+      expect(screen.getByText(/approved and saved/i)).toBeInTheDocument()
+    );
+
+    // The lab-tests validation error is gone
+    const labAlerts = screen
+      .queryAllByRole('alert')
+      .filter((el) => el.textContent?.match(/lab tests/i));
+    expect(labAlerts).toHaveLength(0);
   });
 });
 
@@ -425,16 +429,16 @@ describe('B. ClinicalNoteReview — approval blocking', () => {
 
 describe('C. ClinicalNoteReview — approved read-only state', () => {
 
-  function renderApprovedNote(noteOverrides = {}) {
-    // Seed an initialConsultationId so the component knows this is a loaded doc
-    return renderReview(noteOverrides, { initialConsultationId: CONSULT_ID });
+  /** Approves the currently rendered review (checklist + approve click). */
+  async function approveCurrentReview() {
+    await checkAllChecklistItems();
+    await clickApprove();
+    await waitFor(() =>
+      expect(screen.getByText(/approved and saved/i)).toBeInTheDocument()
+    );
   }
 
-  test('C1. lab tests shown as read-only text in approved note', async () => {
-    // Simulate a note that is already approved by pre-setting status
-    // We render with `initialConsultationId` and a note that has status approved
-    // but the component drives approved state from noteStatus, not note props.
-    // We trigger approved state by mocking a successful approve response.
+  test('C1. lab tests shown as read-only inputs in approved note', async () => {
     apiFetch.mockResolvedValueOnce({
       json: async () => ({
         success: true,
@@ -446,24 +450,43 @@ describe('C. ClinicalNoteReview — approved read-only state', () => {
       }),
     });
 
-    renderApprovedNote({ lab_tests_recommended: ['CBC', 'CXR'] });
-
-    // Click checklist then approve
-    const checklistBoxes = screen
-      .getAllByRole('checkbox')
-      .filter((el) => !el.getAttribute('aria-label')?.includes('Not applicable'));
-    for (const cb of checklistBoxes) {
-      if (!cb.checked) await userEvent.click(cb);
-    }
-    await userEvent.click(screen.getByRole('button', { name: /approve & finalize/i }));
-
-    await waitFor(() =>
-      expect(screen.getByRole('status')).toHaveTextContent(/approved/i)
+    renderReview(
+      { lab_tests_recommended: ['CBC', 'CXR'] },
+      { initialConsultationId: CONSULT_ID }
     );
 
-    // After approval the inputs become disabled — still present in DOM
-    const inputs = screen.queryAllByRole('textbox', { name: /lab test/i });
+    await approveCurrentReview();
+
+    // After approval the lab-test inputs remain visible but are disabled
+    const inputs = screen.getAllByRole('textbox', { name: /lab test/i });
+    expect(inputs).toHaveLength(2);
     inputs.forEach((inp) => expect(inp).toBeDisabled());
+    // The N/A checkbox is also disabled in the approved state
+    expect(screen.getByRole('checkbox', { name: /not applicable/i })).toBeDisabled();
+  });
+
+  test('C2. "Not applicable confirmed" shown when note was approved with N/A flag', async () => {
+    apiFetch.mockResolvedValueOnce({
+      json: async () => ({
+        success: true,
+        consultation: {
+          _id:    CONSULT_ID,
+          status: 'approved',
+          note:   makeNote({ lab_tests_recommended: [], lab_tests_not_applicable: true }),
+        },
+      }),
+    });
+
+    renderReview(
+      { lab_tests_recommended: [], lab_tests_not_applicable: null },
+      { initialConsultationId: CONSULT_ID }
+    );
+
+    // Select N/A, then approve
+    await userEvent.click(screen.getByRole('checkbox', { name: /not applicable/i }));
+    await approveCurrentReview();
+
+    expect(screen.getByText(/not applicable confirmed by doctor/i)).toBeInTheDocument();
   });
 
   test('C3. add/remove buttons absent in approved state', async () => {
@@ -474,19 +497,12 @@ describe('C. ClinicalNoteReview — approved read-only state', () => {
       }),
     });
 
-    renderApprovedNote({ lab_tests_recommended: ['CBC'] });
-
-    const checklistBoxes = screen
-      .getAllByRole('checkbox')
-      .filter((el) => !el.getAttribute('aria-label')?.includes('Not applicable'));
-    for (const cb of checklistBoxes) {
-      if (!cb.checked) await userEvent.click(cb);
-    }
-    await userEvent.click(screen.getByRole('button', { name: /approve & finalize/i }));
-
-    await waitFor(() =>
-      expect(screen.getByRole('status')).toHaveTextContent(/approved/i)
+    renderReview(
+      { lab_tests_recommended: ['CBC'] },
+      { initialConsultationId: CONSULT_ID }
     );
+
+    await approveCurrentReview();
 
     expect(screen.queryByRole('button', { name: /\+ add lab test/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /remove lab test/i })).not.toBeInTheDocument();
