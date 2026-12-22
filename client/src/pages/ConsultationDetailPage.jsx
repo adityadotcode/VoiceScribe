@@ -149,6 +149,10 @@ function CorrectionEditor({ sourceNote, sourceId, patientId, onCancel, onSuccess
         .split(',').map((s) => s.trim()).filter(Boolean),
       medications_mentioned: noteState.medications_mentioned
         .split(',').map((s) => s.trim()).filter(Boolean),
+      // Lab tests — split comma-joined string back to array; preserve not-applicable flag.
+      lab_tests_recommended:    (noteState.lab_tests_recommended ?? '')
+        .split(',').map((s) => s.trim()).filter(Boolean),
+      lab_tests_not_applicable: noteState.lab_tests_not_applicable ?? null,
       // Preserve unedited fields from source
       missing_information:   sourceNote?.missing_information ?? [],
       uncertain_fields:      sourceNote?.uncertain_fields    ?? [],
@@ -308,6 +312,41 @@ function CorrectionEditor({ sourceNote, sourceId, patientId, onCancel, onSuccess
             onChange={(e) => setStr('follow_up', e.target.value)}
             disabled={submitting}
           />
+        </div>
+
+        {/* Lab tests recommended */}
+        <div className="cd-cf-field">
+          <label htmlFor="cf-lab-tests" className="cd-cf-label">
+            Lab tests recommended <span className="cd-cf-hint">(comma-separated)</span>
+          </label>
+          <input
+            id="cf-lab-tests"
+            type="text"
+            className="cd-cf-input"
+            value={noteState.lab_tests_recommended}
+            onChange={(e) => setStr('lab_tests_recommended', e.target.value)}
+            disabled={submitting}
+            placeholder="e.g. CBC, urine analysis, chest X-ray"
+          />
+        </div>
+
+        {/* Not applicable */}
+        <div className="cd-cf-field">
+          <label className="cd-cf-label cd-cf-label--checkbox">
+            <input
+              type="checkbox"
+              className="cd-cf-checkbox"
+              checked={noteState.lab_tests_not_applicable === true}
+              onChange={(e) => {
+                const checked = e.target.checked;
+                dispatch({ type: 'SET_STRING', field: 'lab_tests_not_applicable', value: checked });
+                // Mutual exclusion: selecting N/A clears the test list.
+                if (checked) dispatch({ type: 'SET_STRING', field: 'lab_tests_recommended', value: '' });
+              }}
+              disabled={submitting}
+            />
+            <span>Not applicable — no lab tests recommended</span>
+          </label>
         </div>
 
         {submitError && (
