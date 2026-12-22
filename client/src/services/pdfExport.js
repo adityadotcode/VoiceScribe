@@ -228,12 +228,13 @@ function drawDocumentHeader(doc, cursor, consultation, patient) {
 }
 
 // ---------------------------------------------------------------------------
-// drawDoctorSnapshot — Milestone 2
+// drawDoctorSnapshot — Milestone 2 + address/education enhancements
 //
 // Renders the doctor's professional identity as captured at the moment
 // the consultation was approved.  Reads from consultation.doctorSnapshot
 // (the stored immutable snapshot), NOT the doctor's current profile.
 //
+// New fields: educationInstitution, clinicAddress, clinicAddressMapUrl.
 // Older consultations without a snapshot silently omit this section —
 // no historical details are fabricated.
 // ---------------------------------------------------------------------------
@@ -242,12 +243,20 @@ function drawDoctorSnapshot(doc, cursor, snapshot) {
 
   drawSectionHeading(doc, cursor, 'Doctor');
 
-  if (snapshot.fullName)              drawLabelValue(doc, cursor, 'Name', snapshot.fullName);
-  if (snapshot.qualifications)        drawLabelValue(doc, cursor, 'Qualifications', snapshot.qualifications);
-  if (snapshot.specialty)             drawLabelValue(doc, cursor, 'Specialty', snapshot.specialty);
-  if (snapshot.yearsOfExperience != null) drawLabelValue(doc, cursor, 'Experience', `${snapshot.yearsOfExperience} years`);
-  if (snapshot.hospitalClinicName)    drawLabelValue(doc, cursor, 'Hospital / clinic', snapshot.hospitalClinicName);
-  if (snapshot.hospitalClinicHelpline) drawLabelValue(doc, cursor, 'Helpline', snapshot.hospitalClinicHelpline);
+  if (snapshot.fullName)                   drawLabelValue(doc, cursor, 'Name',              snapshot.fullName);
+  if (snapshot.qualifications)             drawLabelValue(doc, cursor, 'Qualifications',    snapshot.qualifications);
+  if (snapshot.educationInstitution)       drawLabelValue(doc, cursor, 'Education',         snapshot.educationInstitution);
+  if (snapshot.specialty)                  drawLabelValue(doc, cursor, 'Specialty',         snapshot.specialty);
+  if (snapshot.yearsOfExperience != null)  drawLabelValue(doc, cursor, 'Experience',        `${snapshot.yearsOfExperience} years`);
+  if (snapshot.hospitalClinicName)         drawLabelValue(doc, cursor, 'Hospital / clinic', snapshot.hospitalClinicName);
+  if (snapshot.hospitalClinicHelpline)     drawLabelValue(doc, cursor, 'Helpline',          snapshot.hospitalClinicHelpline);
+  if (snapshot.clinicAddress)              drawLabelValue(doc, cursor, 'Address',           snapshot.clinicAddress);
+
+  // Map URL — printed as plain text so the reader can visit it manually.
+  // PDF viewers that support hyperlinks will also make it clickable.
+  if (snapshot.clinicAddressMapUrl) {
+    drawLabelValue(doc, cursor, 'Map link', snapshot.clinicAddressMapUrl);
+  }
 
   // Small-print disclaimer — self-reported, not verified
   cursor.ensureSpace(8);
@@ -255,7 +264,7 @@ function drawDoctorSnapshot(doc, cursor, snapshot) {
   doc.setFont('helvetica', 'italic');
   doc.setTextColor(...COLOR_MUTED);
   doc.text(
-    'Doctor details as recorded at the time of approval. Self-reported qualifications are not independently verified.',
+    'Doctor details as recorded at the time of approval. Self-reported qualifications and credentials are not independently verified.',
     MARGIN,
     cursor.getY(),
   );

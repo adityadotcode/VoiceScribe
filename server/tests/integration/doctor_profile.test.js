@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Milestone 1 & 2 — Doctor profile and consultation snapshot tests
+ * Doctor profile and consultation snapshot tests
  *
  * GET  /api/auth/profile       — fetch authenticated doctor's profile
  * PUT  /api/auth/profile       — update authenticated doctor's profile
@@ -9,7 +9,7 @@
  *
  * Scenarios:
  *
- *  Profile (P) — Milestone 1
+ *  Profile (P) — original fields
  *   P1.  GET profile unauthenticated → 401
  *   P2.  GET profile → 200 with empty profile shape (new account, no profile set)
  *   P3.  GET profile returns existing profile fields correctly
@@ -19,16 +19,33 @@
  *   P7.  PUT profile ignores unknown fields (not stored)
  *   P8.  PUT profile rejects out-of-range yearsOfExperience → 400
  *   P9.  PUT profile rejects overly-long strings → 400
- *   P10. PUT profile with empty body is a no-op → 200 (does not error)
+ *   P10. PUT profile with empty body is a no-op → 200
  *   P11. Doctor cannot access another doctor's profile via any route parameter
  *
- *  Snapshot (S) — Milestone 2
- *   S1.  Approving a consultation captures doctorSnapshot from the user profile
- *   S2.  doctorSnapshot.fullName defaults to displayName when profile has no fullName
- *   S3.  Snapshot is captured at approval time; subsequent profile update does
- *        NOT modify the stored snapshot (immutability)
- *   S4.  Draft consultations do NOT get a snapshot (only captured at approval)
+ *  Address / education (A) — new fields
+ *   A1.  GET profile returns new fields with empty/null defaults
+ *   A2.  PUT profile stores educationInstitution → 200
+ *   A3.  PUT profile stores clinicAddress (manual text) → 200
+ *   A4.  PUT profile stores lat + lng + derives clinicAddressMapUrl → 200
+ *   A5.  Editing clinicAddress text while keeping existing lat/lng leaves
+ *        coordinates unchanged (address text and coordinates are independent)
+ *   A6.  PUT with clinicAddressLat: null + clinicAddressLng: null clears
+ *        coordinates and mapUrl
+ *   A7.  PUT with only one coordinate (lat without lng) → 400
+ *   A8.  PUT with clinicAddressLat out of range (-91) → 400
+ *   A9.  PUT with clinicAddressLng out of range (181) → 400
+ *   A10. PUT clinicAddressMapUrl supplied by client is ignored
+ *   A11. PUT profile rejects overly-long clinicAddress → 400
+ *   A12. PUT profile rejects overly-long educationInstitution → 400
+ *
+ *  Snapshot (S) — original + new snapshot fields
+ *   S1.  Approving captures doctorSnapshot from user profile
+ *   S2.  Snapshot fullName falls back to displayName when profile has no fullName
+ *   S3.  Changing profile after approval does not modify stored snapshot
+ *   S4.  Draft consultations do not receive a snapshot
  *   S5.  buildDoctorSnapshot returns null gracefully when user is not found
+ *   S6.  Snapshot includes new address / education fields at approval time
+ *   S7.  Snapshot stores null coordinates when no map location was selected
  */
 
 const request = require('supertest');
@@ -98,6 +115,7 @@ const CID  = 'cccccccccccccccccccccccc';
 
 const TOKEN_A = makeToken(ID_A);
 
+/** Build a mock User document with all profile fields including new ones. */
 function makeUser(overrides = {}) {
   return {
     _id:          { toString: () => ID_A },
@@ -110,6 +128,11 @@ function makeUser(overrides = {}) {
       yearsOfExperience:       null,
       hospitalClinicName:      '',
       hospitalClinicHelpline: '',
+      educationInstitution:   '',
+      clinicAddress:          '',
+      clinicAddressLat:       null,
+      clinicAddressLng:       null,
+      clinicAddressMapUrl:    null,
     },
     save: jest.fn().mockResolvedValue(true),
     ...overrides,
@@ -137,7 +160,7 @@ function makeConsultation(overrides = {}) {
 }
 
 // ===========================================================================
-// P — Doctor profile endpoints (Milestone 1)
+// P — Original doctor profile endpoints
 // ===========================================================================
 
 describe('P. Doctor profile', () => {
@@ -148,7 +171,7 @@ describe('P. Doctor profile', () => {
     expect(User.findById).not.toHaveBeenCalled();
   });
 
-  test('P2. GET /api/auth/profile — new account with empty profile → 200 with empty shape', async () => {
+  test('P2. GET profile — new account with empty profile → 200 with empty shape', async () => {
     User.findById.mockResolvedValueOnce(makeUser());
 
     const res = await request(app)
@@ -167,7 +190,7 @@ describe('P. Doctor profile', () => {
     });
   });
 
-  test('P3. GET /api/auth/profile returns existing profile fields', async () => {
+  test('P3. GET profile returns existing profile fields', async () => {
     User.findById.mockResolvedValueOnce(makeUser({
       displayName: 'Dr. Alice',
       doctorProfile: {
@@ -177,6 +200,11 @@ describe('P. Doctor profile', () => {
         yearsOfExperience:       12,
         hospitalClinicName:      'City Hospital',
         hospitalClinicHelpline: '+61 2 9999 1234',
+        educationInstitution:   '',
+        clinicAddress:          '',
+        clinicAddressLat:       null,
+        clinicAddressLng:       null,
+        clinicAddressMapUrl:    null,
       },
     }));
 
@@ -192,17 +220,17 @@ describe('P. Doctor profile', () => {
     expect(res.body.profile.hospitalClinicName).toBe('City Hospital');
   });
 
-  test('P4. PUT /api/auth/profile unauthenticated → 401', async () => {
+  test('P4. PUT profile unauthenticated → 401', async () => {
     const res = await request(app)
       .put('/api/auth/profile')
       .send({ fullName: 'Dr. Alice' });
     expect(res.status).toBe(401);
   });
 
-  test('P5. PUT /api/auth/profile updates all supported fields → 200', async () => {
+  test('P5. PUT profile updates all original fields → 200', async () => {
     User.findById
-      .mockResolvedValueOnce(makeUser()) // first findById in parseProfileBody (re-validate)
-      .mockResolvedValueOnce(makeUser()); // second findById for actual update
+      .mockResolvedValueOnce(makeUser())
+      .mockResolvedValueOnce(makeUser());
 
     const res = await request(app)
       .put('/api/auth/profile')
@@ -220,7 +248,7 @@ describe('P. Doctor profile', () => {
     expect(res.body.success).toBe(true);
   });
 
-  test('P8. PUT /api/auth/profile rejects out-of-range yearsOfExperience → 400', async () => {
+  test('P8. PUT profile rejects out-of-range yearsOfExperience → 400', async () => {
     const res = await request(app)
       .put('/api/auth/profile')
       .set('Authorization', `Bearer ${TOKEN_A}`)
@@ -230,7 +258,7 @@ describe('P. Doctor profile', () => {
     expect(res.body.message).toMatch(/years of experience/i);
   });
 
-  test('P9. PUT /api/auth/profile rejects overly-long fullName → 400', async () => {
+  test('P9. PUT profile rejects overly-long fullName → 400', async () => {
     const res = await request(app)
       .put('/api/auth/profile')
       .set('Authorization', `Bearer ${TOKEN_A}`)
@@ -240,7 +268,7 @@ describe('P. Doctor profile', () => {
     expect(res.body.message).toMatch(/full name/i);
   });
 
-  test('P10. PUT /api/auth/profile with empty body is a no-op → 200', async () => {
+  test('P10. PUT profile with empty body is a no-op → 200', async () => {
     User.findById
       .mockResolvedValueOnce(makeUser())
       .mockResolvedValueOnce(makeUser());
@@ -250,32 +278,234 @@ describe('P. Doctor profile', () => {
       .set('Authorization', `Bearer ${TOKEN_A}`)
       .send({});
 
-    // Should not error — empty body means "nothing to change"
     expect(res.status).toBe(200);
   });
 
   test('P11. profile endpoints only operate on req.user.id — no route param targeting', async () => {
-    // The GET /api/auth/profile endpoint has no ID in the URL.
-    // Doctor B uses TOKEN_A — the response must reflect Doctor A's profile,
-    // not any supplied ID in the body.
     User.findById.mockResolvedValueOnce(makeUser({ _id: { toString: () => ID_A } }));
 
     const res = await request(app)
       .get('/api/auth/profile')
       .set('Authorization', `Bearer ${TOKEN_A}`)
-      // Any body userId is irrelevant — GET ignores it
       .send({ userId: ID_B });
 
     expect(res.status).toBe(200);
-    // The user loaded must be the one from the token (ID_A), confirmed by
-    // checking that findById was called with ID_A, not ID_B.
     expect(User.findById).toHaveBeenCalledWith(ID_A);
     expect(User.findById).not.toHaveBeenCalledWith(ID_B);
   });
 });
 
 // ===========================================================================
-// S — Doctor snapshot on consultation approval (Milestone 2)
+// A — Address / education field tests
+// ===========================================================================
+
+describe('A. Address and education profile fields', () => {
+
+  test('A1. GET profile returns new fields with empty/null defaults', async () => {
+    User.findById.mockResolvedValueOnce(makeUser());
+
+    const res = await request(app)
+      .get('/api/auth/profile')
+      .set('Authorization', `Bearer ${TOKEN_A}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body.profile).toMatchObject({
+      educationInstitution: '',
+      clinicAddress:        '',
+      clinicAddressLat:     null,
+      clinicAddressLng:     null,
+      clinicAddressMapUrl:  null,
+    });
+  });
+
+  test('A2. PUT profile stores educationInstitution → 200', async () => {
+    const user = makeUser();
+    User.findById
+      .mockResolvedValueOnce(user)
+      .mockResolvedValueOnce(user);
+
+    const res = await request(app)
+      .put('/api/auth/profile')
+      .set('Authorization', `Bearer ${TOKEN_A}`)
+      .send({ educationInstitution: 'University of Sydney' });
+
+    expect(res.status).toBe(200);
+    expect(res.body.success).toBe(true);
+    expect(user.doctorProfile.educationInstitution).toBe('University of Sydney');
+  });
+
+  test('A3. PUT profile stores clinicAddress (manual text) → 200', async () => {
+    const user = makeUser();
+    User.findById
+      .mockResolvedValueOnce(user)
+      .mockResolvedValueOnce(user);
+
+    const res = await request(app)
+      .put('/api/auth/profile')
+      .set('Authorization', `Bearer ${TOKEN_A}`)
+      .send({ clinicAddress: '123 Health St, Sydney NSW 2000' });
+
+    expect(res.status).toBe(200);
+    expect(user.doctorProfile.clinicAddress).toBe('123 Health St, Sydney NSW 2000');
+    // No coordinates sent — coordinates stay null
+    expect(user.doctorProfile.clinicAddressLat).toBeNull();
+    expect(user.doctorProfile.clinicAddressLng).toBeNull();
+    expect(user.doctorProfile.clinicAddressMapUrl).toBeNull();
+  });
+
+  test('A4. PUT profile stores lat + lng and derives clinicAddressMapUrl → 200', async () => {
+    const user = makeUser();
+    User.findById
+      .mockResolvedValueOnce(user)
+      .mockResolvedValueOnce(user);
+
+    const res = await request(app)
+      .put('/api/auth/profile')
+      .set('Authorization', `Bearer ${TOKEN_A}`)
+      .send({
+        clinicAddressLat: -33.8688,
+        clinicAddressLng:  151.2093,
+      });
+
+    expect(res.status).toBe(200);
+    expect(user.doctorProfile.clinicAddressLat).toBeCloseTo(-33.8688, 4);
+    expect(user.doctorProfile.clinicAddressLng).toBeCloseTo(151.2093, 4);
+    // Backend derives the URL — never from client
+    expect(user.doctorProfile.clinicAddressMapUrl).toBe(
+      'https://www.google.com/maps?q=-33.8688,151.2093'
+    );
+  });
+
+  test('A5. Editing clinicAddress text while keeping existing lat/lng — coordinates unchanged', async () => {
+    // The doctor previously saved coordinates; now they only update the address text.
+    // Coordinates must remain untouched.
+    const user = makeUser({
+      doctorProfile: {
+        ...makeUser().doctorProfile,
+        clinicAddress:       '123 Old Address',
+        clinicAddressLat:    -33.8688,
+        clinicAddressLng:     151.2093,
+        clinicAddressMapUrl: 'https://www.google.com/maps?q=-33.8688,151.2093',
+      },
+    });
+    User.findById
+      .mockResolvedValueOnce(user)
+      .mockResolvedValueOnce(user);
+
+    const res = await request(app)
+      .put('/api/auth/profile')
+      .set('Authorization', `Bearer ${TOKEN_A}`)
+      // Only send address text — no lat/lng in body
+      .send({ clinicAddress: '456 New Street, Melbourne VIC 3000' });
+
+    expect(res.status).toBe(200);
+    // Address text updated
+    expect(user.doctorProfile.clinicAddress).toBe('456 New Street, Melbourne VIC 3000');
+    // Coordinates preserved
+    expect(user.doctorProfile.clinicAddressLat).toBeCloseTo(-33.8688, 4);
+    expect(user.doctorProfile.clinicAddressLng).toBeCloseTo(151.2093, 4);
+    expect(user.doctorProfile.clinicAddressMapUrl).toBe(
+      'https://www.google.com/maps?q=-33.8688,151.2093'
+    );
+  });
+
+  test('A6. PUT clinicAddressLat: null + clinicAddressLng: null clears coordinates and mapUrl', async () => {
+    const user = makeUser({
+      doctorProfile: {
+        ...makeUser().doctorProfile,
+        clinicAddressLat:    -33.8688,
+        clinicAddressLng:     151.2093,
+        clinicAddressMapUrl: 'https://www.google.com/maps?q=-33.8688,151.2093',
+      },
+    });
+    User.findById
+      .mockResolvedValueOnce(user)
+      .mockResolvedValueOnce(user);
+
+    const res = await request(app)
+      .put('/api/auth/profile')
+      .set('Authorization', `Bearer ${TOKEN_A}`)
+      .send({ clinicAddressLat: null, clinicAddressLng: null });
+
+    expect(res.status).toBe(200);
+    expect(user.doctorProfile.clinicAddressLat).toBeNull();
+    expect(user.doctorProfile.clinicAddressLng).toBeNull();
+    expect(user.doctorProfile.clinicAddressMapUrl).toBeNull();
+  });
+
+  test('A7. PUT with only clinicAddressLat (no lng) → 400', async () => {
+    const res = await request(app)
+      .put('/api/auth/profile')
+      .set('Authorization', `Bearer ${TOKEN_A}`)
+      .send({ clinicAddressLat: -33.8688 });
+
+    expect(res.status).toBe(400);
+    expect(res.body.message).toMatch(/clinicAddressLat.*clinicAddressLng/i);
+  });
+
+  test('A8. PUT clinicAddressLat out of range (-91) → 400', async () => {
+    const res = await request(app)
+      .put('/api/auth/profile')
+      .set('Authorization', `Bearer ${TOKEN_A}`)
+      .send({ clinicAddressLat: -91, clinicAddressLng: 151 });
+
+    expect(res.status).toBe(400);
+    expect(res.body.message).toMatch(/clinicAddressLat/i);
+  });
+
+  test('A9. PUT clinicAddressLng out of range (181) → 400', async () => {
+    const res = await request(app)
+      .put('/api/auth/profile')
+      .set('Authorization', `Bearer ${TOKEN_A}`)
+      .send({ clinicAddressLat: -33, clinicAddressLng: 181 });
+
+    expect(res.status).toBe(400);
+    expect(res.body.message).toMatch(/clinicAddressLng/i);
+  });
+
+  test('A10. PUT clinicAddressMapUrl supplied by client is silently ignored', async () => {
+    const user = makeUser();
+    User.findById
+      .mockResolvedValueOnce(user)
+      .mockResolvedValueOnce(user);
+
+    const clientUrl = 'https://evil.example.com/redirect';
+    const res = await request(app)
+      .put('/api/auth/profile')
+      .set('Authorization', `Bearer ${TOKEN_A}`)
+      // Client attempts to inject their own mapUrl — no coordinates sent
+      .send({ clinicAddressMapUrl: clientUrl });
+
+    expect(res.status).toBe(200);
+    // mapUrl must remain null — never stored from client input
+    expect(user.doctorProfile.clinicAddressMapUrl).toBeNull();
+    // The response mapUrl is also null (no coordinates were saved)
+    expect(res.body.profile.clinicAddressMapUrl).toBeNull();
+  });
+
+  test('A11. PUT profile rejects overly-long clinicAddress → 400', async () => {
+    const res = await request(app)
+      .put('/api/auth/profile')
+      .set('Authorization', `Bearer ${TOKEN_A}`)
+      .send({ clinicAddress: 'a'.repeat(501) });
+
+    expect(res.status).toBe(400);
+    expect(res.body.message).toMatch(/clinic address/i);
+  });
+
+  test('A12. PUT profile rejects overly-long educationInstitution → 400', async () => {
+    const res = await request(app)
+      .put('/api/auth/profile')
+      .set('Authorization', `Bearer ${TOKEN_A}`)
+      .send({ educationInstitution: 'x'.repeat(201) });
+
+    expect(res.status).toBe(400);
+    expect(res.body.message).toMatch(/education institution/i);
+  });
+});
+
+// ===========================================================================
+// S — Doctor snapshot on consultation approval
 // ===========================================================================
 
 describe('S. Doctor snapshot at approval', () => {
@@ -284,7 +514,6 @@ describe('S. Doctor snapshot at approval', () => {
     const draft = makeConsultation({ status: 'draft' });
     Consultation.findOne.mockResolvedValueOnce(draft);
 
-    // Doctor has a full profile
     User.findById.mockResolvedValueOnce(makeUser({
       displayName: 'Dr. Alice',
       doctorProfile: {
@@ -294,6 +523,11 @@ describe('S. Doctor snapshot at approval', () => {
         yearsOfExperience:       10,
         hospitalClinicName:      'City Clinic',
         hospitalClinicHelpline: '+61 3 0000 1111',
+        educationInstitution:   '',
+        clinicAddress:          '',
+        clinicAddressLat:       null,
+        clinicAddressLng:       null,
+        clinicAddressMapUrl:    null,
       },
     }));
 
@@ -303,10 +537,7 @@ describe('S. Doctor snapshot at approval', () => {
       .send({ status: 'approved', note: { chief_complaint: 'Cough', symptoms: [] } });
 
     expect(res.status).toBe(200);
-
-    // Snapshot must be set on the saved document
     expect(draft.save).toHaveBeenCalled();
-    // Verify the snapshot was assigned to the document before save
     expect(draft.doctorSnapshot).toBeDefined();
     expect(draft.doctorSnapshot.fullName).toBe('Dr. Alice Smith');
     expect(draft.doctorSnapshot.qualifications).toBe('MBBS');
@@ -320,10 +551,21 @@ describe('S. Doctor snapshot at approval', () => {
     const draft = makeConsultation({ status: 'draft' });
     Consultation.findOne.mockResolvedValueOnce(draft);
 
-    // Profile has no fullName set — falls back to displayName
     User.findById.mockResolvedValueOnce(makeUser({
       displayName: 'Dr. Bob',
-      doctorProfile: { fullName: '', qualifications: '', specialty: '', yearsOfExperience: null, hospitalClinicName: '', hospitalClinicHelpline: '' },
+      doctorProfile: {
+        fullName:               '',
+        qualifications:          '',
+        specialty:               '',
+        yearsOfExperience:       null,
+        hospitalClinicName:      '',
+        hospitalClinicHelpline: '',
+        educationInstitution:   '',
+        clinicAddress:          '',
+        clinicAddressLat:       null,
+        clinicAddressLng:       null,
+        clinicAddressMapUrl:    null,
+      },
     }));
 
     const res = await request(app)
@@ -336,22 +578,8 @@ describe('S. Doctor snapshot at approval', () => {
   });
 
   test('S3. changing doctor profile after approval does not modify stored snapshot', async () => {
-    // The snapshot is captured at approval time.  This test verifies that
-    // the snapshot stored on the consultation is independent of the user's
-    // current profile.
-    //
-    // We simulate the scenario:
-    //   1. Consultation is already approved with a snapshot from the original profile.
-    //   2. Doctor updates their profile (specialty changes).
-    //   3. The original consultation's snapshot is unchanged.
-    //
-    // Because the snapshot is a plain subdocument (not a reference), updating
-    // the User.doctorProfile cannot affect any existing consultation.  This is
-    // verified structurally: the snapshot value comes from makeConsultation()
-    // and is not re-read from the User model on subsequent requests.
-
     const approvedConsultation = makeConsultation({
-      status: 'approved',
+      status:     'approved',
       approvedAt: new Date(),
       approvedBy: ID_A,
       doctorSnapshot: {
@@ -361,27 +589,44 @@ describe('S. Doctor snapshot at approval', () => {
         yearsOfExperience:  5,
         hospitalClinicName: 'Old Clinic',
         hospitalClinicHelpline: '+61 0000',
+        educationInstitution: 'Old University',
+        clinicAddress:      '1 Old St',
+        clinicAddressLat:   -33.0,
+        clinicAddressLng:    151.0,
+        clinicAddressMapUrl: 'https://www.google.com/maps?q=-33.0,151.0',
       },
     });
 
     // Doctor updates their profile after approval
     User.findById
-      .mockResolvedValueOnce(makeUser()) // first call: validate
-      .mockResolvedValueOnce(makeUser()); // second call: apply
+      .mockResolvedValueOnce(makeUser())
+      .mockResolvedValueOnce(makeUser());
 
     await request(app)
       .put('/api/auth/profile')
       .set('Authorization', `Bearer ${TOKEN_A}`)
-      .send({ specialty: 'Cardiology', hospitalClinicName: 'New Hospital' });
+      .send({
+        specialty:        'Cardiology',
+        hospitalClinicName: 'New Hospital',
+        clinicAddress:    '99 New Ave',
+        clinicAddressLat: -34.0,
+        clinicAddressLng:  150.0,
+      });
 
     // The consultation snapshot is still the original
-    // (it was never re-read from the user model)
     expect(approvedConsultation.doctorSnapshot.specialty).toBe('GP');
     expect(approvedConsultation.doctorSnapshot.hospitalClinicName).toBe('Old Clinic');
+    expect(approvedConsultation.doctorSnapshot.clinicAddress).toBe('1 Old St');
+    expect(approvedConsultation.doctorSnapshot.clinicAddressLat).toBe(-33.0);
+    expect(approvedConsultation.doctorSnapshot.clinicAddressMapUrl).toBe(
+      'https://www.google.com/maps?q=-33.0,151.0'
+    );
   });
 
-  test('S4. draft consultations do not receive a snapshot (only captured at approval)', async () => {
-    Patient.findOne.mockReturnValueOnce({ lean: () => Promise.resolve({ _id: '111111111111111111111111', userId: ID_A, isArchived: false }) });
+  test('S4. draft consultations do not receive a snapshot', async () => {
+    Patient.findOne.mockReturnValueOnce({
+      lean: () => Promise.resolve({ _id: '111111111111111111111111', userId: ID_A, isArchived: false }),
+    });
     Consultation.create.mockResolvedValueOnce({
       _id:           { toString: () => CID },
       userId:        ID_A,
@@ -396,7 +641,6 @@ describe('S. Doctor snapshot at approval', () => {
       .send({
         patientId: '111111111111111111111111',
         note:      { chief_complaint: 'Routine' },
-        // status defaults to 'draft' — no snapshot
       });
 
     expect(res.status).toBe(201);
@@ -405,8 +649,6 @@ describe('S. Doctor snapshot at approval', () => {
   });
 
   test('S5. buildDoctorSnapshot returns null gracefully when user is not found', async () => {
-    // If User.findById returns null (e.g., deleted account), approval must
-    // still succeed — the snapshot is simply not stored.
     const draft = makeConsultation({ status: 'draft' });
     Consultation.findOne.mockResolvedValueOnce(draft);
     User.findById.mockResolvedValueOnce(null); // user not found
@@ -416,10 +658,77 @@ describe('S. Doctor snapshot at approval', () => {
       .set('Authorization', `Bearer ${TOKEN_A}`)
       .send({ status: 'approved', note: { chief_complaint: 'Cough', symptoms: [] } });
 
-    // Approval must succeed even when snapshot cannot be built
     expect(res.status).toBe(200);
     expect(draft.save).toHaveBeenCalled();
-    // Snapshot is null/undefined — handled gracefully
     expect(draft.doctorSnapshot == null).toBe(true);
+  });
+
+  test('S6. snapshot includes new address / education fields at approval time', async () => {
+    const draft = makeConsultation({ status: 'draft' });
+    Consultation.findOne.mockResolvedValueOnce(draft);
+
+    User.findById.mockResolvedValueOnce(makeUser({
+      displayName: 'Dr. Carol',
+      doctorProfile: {
+        fullName:               'Dr. Carol Jones',
+        qualifications:          'MBBS, FRACGP',
+        specialty:               'General Practice',
+        yearsOfExperience:       8,
+        hospitalClinicName:      'Sunrise Medical Centre',
+        hospitalClinicHelpline: '+61 2 1111 2222',
+        educationInstitution:   'University of Melbourne',
+        clinicAddress:          '42 Wellness Ave, Melbourne VIC 3000',
+        clinicAddressLat:       -37.8136,
+        clinicAddressLng:        144.9631,
+        clinicAddressMapUrl:    'https://www.google.com/maps?q=-37.8136,144.9631',
+      },
+    }));
+
+    const res = await request(app)
+      .put(`/api/consultations/${CID}`)
+      .set('Authorization', `Bearer ${TOKEN_A}`)
+      .send({ status: 'approved', note: { chief_complaint: 'Review', symptoms: [] } });
+
+    expect(res.status).toBe(200);
+    expect(draft.doctorSnapshot.educationInstitution).toBe('University of Melbourne');
+    expect(draft.doctorSnapshot.clinicAddress).toBe('42 Wellness Ave, Melbourne VIC 3000');
+    expect(draft.doctorSnapshot.clinicAddressLat).toBeCloseTo(-37.8136, 4);
+    expect(draft.doctorSnapshot.clinicAddressLng).toBeCloseTo(144.9631, 4);
+    expect(draft.doctorSnapshot.clinicAddressMapUrl).toBe(
+      'https://www.google.com/maps?q=-37.8136,144.9631'
+    );
+  });
+
+  test('S7. snapshot stores null coordinates when no map location was selected', async () => {
+    const draft = makeConsultation({ status: 'draft' });
+    Consultation.findOne.mockResolvedValueOnce(draft);
+
+    User.findById.mockResolvedValueOnce(makeUser({
+      displayName: 'Dr. Dan',
+      doctorProfile: {
+        fullName:               'Dr. Dan',
+        qualifications:          '',
+        specialty:               '',
+        yearsOfExperience:       null,
+        hospitalClinicName:      '',
+        hospitalClinicHelpline: '',
+        educationInstitution:   '',
+        clinicAddress:          '1 Manual St, typed by hand',
+        clinicAddressLat:       null,
+        clinicAddressLng:       null,
+        clinicAddressMapUrl:    null,
+      },
+    }));
+
+    const res = await request(app)
+      .put(`/api/consultations/${CID}`)
+      .set('Authorization', `Bearer ${TOKEN_A}`)
+      .send({ status: 'approved', note: { chief_complaint: 'Check', symptoms: [] } });
+
+    expect(res.status).toBe(200);
+    expect(draft.doctorSnapshot.clinicAddress).toBe('1 Manual St, typed by hand');
+    expect(draft.doctorSnapshot.clinicAddressLat).toBeNull();
+    expect(draft.doctorSnapshot.clinicAddressLng).toBeNull();
+    expect(draft.doctorSnapshot.clinicAddressMapUrl).toBeNull();
   });
 });
