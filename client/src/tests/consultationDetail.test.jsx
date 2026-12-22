@@ -1501,3 +1501,64 @@ describe('28. Correction approval — lab tests resolution', () => {
     expect(sentNote.lab_tests_not_applicable).toBeNull();
   });
 });
+
+// ===========================================================================
+// 29. Premature-approval regression — the detail page never approves a
+//     consultation by being viewed, and drafts/approved records render
+//     mutually exclusive status messaging.
+// ===========================================================================
+describe('29. Detail page does not approve consultations', () => {
+
+  test('29a. draft consultation shows draft banner + Review & approve, never approved messaging', async () => {
+    apiGetConsultation.mockResolvedValue({
+      success: true,
+      consultation: makeConsultation({ status: 'draft', approvedAt: null }),
+    });
+    renderDetailPage();
+
+    await waitFor(() => expect(screen.getByText('Persistent cough')).toBeInTheDocument());
+
+    expect(screen.getByText(/this consultation has not been approved yet/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /review & approve/i })).toBeInTheDocument();
+
+    expect(screen.queryByText(/^✅ Approved note$/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/note approved and finalized/i)).not.toBeInTheDocument();
+
+    // Viewing a draft never triggers the approval API
+    expect(apiApproveConsultation).not.toHaveBeenCalled();
+  });
+
+  test('29b. approved consultation shows approved banner only, with no review actions', async () => {
+    apiGetConsultation.mockResolvedValue({
+      success: true,
+      consultation: makeConsultation(), // status approved
+    });
+    renderDetailPage();
+
+    await waitFor(() => expect(screen.getByText(/✅ Approved note/i)).toBeInTheDocument());
+
+    expect(screen.queryByRole('button', { name: /review & approve/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/has not been approved yet/i)).not.toBeInTheDocument();
+
+    // Viewing an approved record never re-submits approval
+    expect(apiApproveConsultation).not.toHaveBeenCalled();
+  });
+
+  test('29c. refreshing (second render/fetch) keeps the draft status unchanged', async () => {
+    apiGetConsultation.mockResolvedValue({
+      success: true,
+      consultation: makeConsultation({ status: 'draft', approvedAt: null }),
+    });
+
+    const { unmount } = renderDetailPage();
+    await waitFor(() => expect(screen.getByText('Persistent cough')).toBeInTheDocument());
+    unmount();
+
+    // Second visit — same persisted draft state, still no approval side effect
+    renderDetailPage();
+    await waitFor(() => expect(screen.getByText('Persistent cough')).toBeInTheDocument());
+
+    expect(screen.getByText(/has not been approved yet/i)).toBeInTheDocument();
+    expect(apiApproveConsultation).not.toHaveBeenCalled();
+  });
+});

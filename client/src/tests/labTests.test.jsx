@@ -595,3 +595,95 @@ describe('D. ConsultationDetailPage — read-only lab tests display', () => {
     expect(screen.queryByText(/not applicable.*confirmed/i)).not.toBeInTheDocument();
   });
 });
+
+// ===========================================================================
+// R — Premature-approval regression: review state derives from the
+//     PERSISTED consultation status, never from the note payload or
+//     localStorage.  Draft reviews stay editable; only an explicit approve
+//     action or a persisted approved status renders the finalized view.
+// ===========================================================================
+describe('R. Review screen derives state from persisted consultation status', () => {
+
+  test('R1. fresh extraction draft renders Draft pill, editable fields, no finalized banner', () => {
+    renderReview({ lab_tests_recommended: ['CBC'], lab_tests_not_applicable: null });
+
+    // Draft status pill — not Approved
+    expect(screen.getByText('Draft')).toBeInTheDocument();
+    expect(screen.queryByText('Approved')).not.toBeInTheDocument();
+
+    // Editable clinical fields, lab tests, and follow-up (Task-4 items 7–8)
+    expect(screen.getByLabelText(/chief complaint/i)).toBeEnabled();
+    expect(screen.getByLabelText(/follow-up/i)).toBeEnabled();
+    expect(screen.getByRole('textbox', { name: /lab test 1/i })).toBeEnabled();
+    expect(screen.getByRole('button', { name: /\+ add lab test/i })).toBeInTheDocument();
+
+    // No finalized messaging, and no contradictory banners
+    expect(screen.queryByText(/note approved and finalized/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/ai-generated draft — doctor review required/i)).toBeInTheDocument();
+  });
+
+  test('R2. persisted approved consultation renders read-only finalized view only', () => {
+    renderReview(
+      { lab_tests_recommended: ['CBC'], lab_tests_not_applicable: null },
+      { initialConsultationId: CONSULT_ID, initialStatus: 'approved' }
+    );
+
+    expect(screen.getByText('Approved')).toBeInTheDocument();
+    expect(screen.getByText(/note approved and finalized/i)).toBeInTheDocument();
+
+    // Read-only everywhere
+    expect(screen.getByLabelText(/chief complaint/i)).toBeDisabled();
+    expect(screen.getByLabelText(/follow-up/i)).toBeDisabled();
+    expect(screen.getByRole('textbox', { name: /lab test 1/i })).toBeDisabled();
+
+    // Approve/save actions gone; AI-draft banner suppressed (no contradiction)
+    expect(screen.queryByRole('button', { name: /approve & finalize/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /save draft/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/ai-generated draft — doctor review required/i)).not.toBeInTheDocument();
+  });
+
+  test('R3. a note payload carrying a stray status/status key cannot approve the review', () => {
+    // Simulates any note object that leaks a status field (localStorage junk
+    // or API shape drift).  The component must ignore it.
+    const taintedNote = makeNote({
+      lab_tests_recommended: ['CBC'],
+      status: 'approved',        // must be ignored
+      _status: 'approved',       // must be ignored
+    });
+    render(
+      <ClinicalNoteReview
+        note={taintedNote}
+        transcript="Patient reports cough for three days."
+        patientId={PATIENT_ID}
+        onBack={() => {}}
+        onSaved={() => {}}
+      />
+    );
+
+    expect(screen.getByText('Draft')).toBeInTheDocument();
+    expect(screen.getByLabelText(/chief complaint/i)).toBeEnabled();
+    expect(screen.queryByText(/note approved and finalized/i)).not.toBeInTheDocument();
+  });
+
+  test('R4. stale localStorage draft with _status "Approved" cannot lock a new review', () => {
+    localStorage.setItem('voicescribe_draft_note', JSON.stringify({
+      chief_complaint: 'Restored draft complaint',
+      symptoms: [],
+      follow_up: 'Stored follow-up',
+      lab_tests_recommended: ['CBC'],
+      lab_tests_not_applicable: null,
+      _transcript: 'Patient reports cough for three days.'.slice(0, 80),
+      _status: 'Approved',          // must NOT be honoured on restore
+      _id: CONSULT_ID,
+    }));
+
+    renderReview({ lab_tests_recommended: ['CBC'], lab_tests_not_applicable: null });
+
+    // Still a draft review — editable, no finalized banner
+    expect(screen.getByText('Draft')).toBeInTheDocument();
+    expect(screen.queryByText(/note approved and finalized/i)).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/chief complaint/i)).toBeEnabled();
+    // Restored draft fields are visible for continued editing
+    expect(screen.getByDisplayValue('Restored draft complaint')).toBeInTheDocument();
+  });
+});

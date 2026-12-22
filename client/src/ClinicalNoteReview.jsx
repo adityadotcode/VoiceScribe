@@ -625,6 +625,15 @@ function ExtractionSummary({ noteState, isDemo }) {
  *   bedrockFailed         {boolean}      True when Bedrock extraction failed;
  *                                        shows a manual-entry notice
  *   initialConsultationId {string|null}  MongoDB _id if opening a saved doc
+ *   initialStatus         {'draft'|'approved'}  PERSISTED consultation status
+ *                                        from GET /api/consultations/:id.
+ *                                        'approved' renders the read-only
+ *                                        finalized view; anything else starts
+ *                                        as an editable draft.  The component
+ *                                        NEVER derives approved state from the
+ *                                        note payload or localStorage — only
+ *                                        from this prop or from a successful
+ *                                        explicit approval action.
  *   onBack                {function}     Called on "← Back"
  *   onSaved               {function(id)} Called after every successful API save
  */
@@ -637,18 +646,17 @@ function ClinicalNoteReview({
   speakerUtterances = [],
   initialSpeakerRoleMapping = {},
   initialConsultationId = null,
-  // Phase 3B.2B — patient context threaded from NewConsultationPage
+  initialStatus = 'draft',
   patientId   = null,
   patientName = null,
-  // Phase 7 / P0-1B — server-issued consent event ID (ISO string | null).
-  // Present only when the doctor went through the server-side consent flow
-  // before recording.  Null for manual-entry, demo, or re-opened consultations.
   consentEventId = null,
   onBack,
   onSaved,
 }) {
   const [noteState, dispatch]   = useReducer(noteReducer, note)
-  const [noteStatus, setNoteStatus] = useState(STATUS.DRAFT)
+  const [noteStatus, setNoteStatus] = useState(
+    initialStatus === 'approved' ? STATUS.APPROVED : STATUS.DRAFT
+  )
   const [consultationId, setConsultationId] = useState(initialConsultationId)
   const [isSaving, setIsSaving] = useState(false)
   const [validationError, setValidationError] = useState('')
@@ -672,7 +680,12 @@ function ClinicalNoteReview({
 
   const allChecklistChecked = CHECKLIST_ITEMS.every((_, i) => checklist[i])
 
-  // Restore draft from localStorage on first mount (same transcript prefix)
+  // Restore draft from localStorage on first mount (same transcript prefix).
+  // Premature-approval fix: the restore is FIELD-ONLY — the persisted draft
+  // note and consultation id come back, but the stored status never does.
+  // A stale "Approved" flag from a previously approved consultation must not
+  // lock a new review; approved state derives exclusively from the persisted
+  // consultation status (initialStatus) or a successful explicit approval.
   useEffect(() => {
     if (initialConsultationId) return  // opened from history — don't overwrite
     try {
@@ -681,19 +694,12 @@ function ClinicalNoteReview({
         const parsed = JSON.parse(saved)
         if (parsed && parsed._transcript === transcript?.slice(0, 80)) {
           dispatch({ type: 'RESET', note: parsed })
-          setNoteStatus(parsed._status || STATUS.DRAFT)
+          setNoteStatus(STATUS.DRAFT)
           if (parsed._id) setConsultationId(parsed._id)
         }
       }
     } catch { /* malformed — ignore */ }
   }, [transcript, initialConsultationId])
-
-  // Initialise status when opening an already-approved doc from history
-  useEffect(() => {
-    if (note?._status === 'approved' || note?.status === 'approved') {
-      setNoteStatus(STATUS.APPROVED)
-    }
-  }, [note])
 
   // Reset checklist whenever a fresh (non-approved) draft is opened.
   // If opened from history and already approved, keep checklist irrelevant.
@@ -837,11 +843,14 @@ function ClinicalNoteReview({
   return (
     <div className="cnr-wrapper">
 
-      {/* AI draft banner */}
-      <div className="cnr-draft-banner" role="status">
-        <span aria-hidden="true">⚠️</span>
-        AI-generated draft — Doctor review required
-      </div>
+      {/* AI draft banner — hidden once the note is approved, so the
+          review screen never shows contradictory draft + approved messaging */}
+      {!isApproved && (
+        <div className="cnr-draft-banner" role="status">
+          <span aria-hidden="true">⚠️</span>
+          AI-generated draft — Doctor review required
+        </div>
+      )}
 
       {/* Patient context banner — shown when arriving from NewConsultationPage */}
       {patientName && (

@@ -116,7 +116,7 @@ function validateObjectId(id, res) {
 // POST /api/consultations
 // ---------------------------------------------------------------------------
 async function createConsultation(req, res) {
-  const { errors, transcript, note, status,
+  const { errors, transcript, note,
           speakerUtterances, detectedLanguages, speakerRoleMapping,
           patientId, consultationDate, encounterType,
           consentEventId } = parseBody(req.body);
@@ -134,29 +134,15 @@ async function createConsultation(req, res) {
     return res.status(400).json({ success: false, message: 'patientId is not a valid ID.' });
   }
 
-  // chief_complaint required when approving immediately
-  if (status === 'approved' && !note?.chief_complaint?.trim()) {
-    return res.status(400).json({
-      success: false,
-      message: 'chief_complaint is required when approving a consultation.',
-    });
-  }
-
-  // Lab tests section must be explicitly resolved before approval.
-  // "Resolved" means either:
-  //   (a) lab_tests_recommended contains at least one entry, OR
-  //   (b) lab_tests_not_applicable is strictly true.
-  // An empty list combined with a non-true not_applicable flag is unresolved.
-  if (status === 'approved') {
-    const hasTests      = Array.isArray(note?.lab_tests_recommended) && note.lab_tests_recommended.length > 0;
-    const notApplicable = note?.lab_tests_not_applicable === true;
-    if (!hasTests && !notApplicable) {
-      return res.status(400).json({
-        success: false,
-        message: 'Lab tests section must be resolved before approving: add at least one recommended test or select "Not applicable".',
-      });
-    }
-  }
+  // ── Premature-approval fix ─────────────────────────────────────────────
+  // Creation ALWAYS persists a draft/pending-review consultation.  A client
+  // supplied `status` field — including "approved" — is never honoured on
+  // this endpoint: audio upload, transcription, AI extraction, and the act
+  // of saving an extracted note must not finalize anything.  The ONLY path
+  // that may set status "approved" (with approvedAt/approvedBy and the
+  // doctor snapshot) is the explicit authenticated approval PUT below.
+  // parseBody still validates the status enum so malformed PUT payloads fail
+  // early; create simply ignores the value.
 
   // ── Recording consent required when a transcript is present ──────────
   // A non-empty transcript means audio was recorded and processed.
@@ -247,16 +233,6 @@ async function createConsultation(req, res) {
     // ── Create the consultation ──────────────────────────────────────────
     let doc;
     try {
-      // ── Milestone 2: capture doctor profile snapshot at approval ──────
-      // If the consultation is being created with status='approved'
-      // (immediate approval flow), capture the doctor's current profile
-      // as an immutable snapshot.  Draft consultations do not get a
-      // snapshot — it is captured later when they are approved via PUT.
-      let doctorSnapshot = null;
-      if (status === 'approved') {
-        doctorSnapshot = await buildDoctorSnapshot(req.user.id);
-      }
-
       doc = await Consultation.create({
         userId:             req.user.id,
         patientId,
@@ -264,17 +240,18 @@ async function createConsultation(req, res) {
         encounterType:      encounterType    ?? 'in_person',
         transcript:         transcript       ?? '',
         note:               note             ?? {},
-        status:             status           ?? 'draft',
-        approvedAt:         status === 'approved' ? new Date() : null,
-        approvedBy:         status === 'approved' ? req.user.id : null,
+        // Premature-approval fix: always draft/pending-review.  Approval
+        // metadata (status/approvedAt/approvedBy) and the doctor snapshot
+        // are set exclusively by the authorized approval PUT.
+        status:             'draft',
+        approvedAt:         null,
+        approvedBy:         null,
         speakerUtterances:  speakerUtterances  ?? [],
         detectedLanguages:  detectedLanguages  ?? [],
         speakerRoleMapping: speakerRoleMapping ?? {},
         // Consent fields copied from server-side event snapshot (server clock).
         recordingConsentGivenAt:     consentEventSnapshot ? consentEventSnapshot.givenAt  : null,
         recordingConsentConfirmedBy: consentEventSnapshot ? consentEventSnapshot.userId   : null,
-        // Milestone 2 — professional identity at the moment of approval.
-        doctorSnapshot: doctorSnapshot ?? undefined,
       });
     } catch (createErr) {
       // Step 3 failed.  Restore the event to 'pending' so the doctor can retry,

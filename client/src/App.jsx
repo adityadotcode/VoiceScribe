@@ -154,6 +154,10 @@ function DashboardApp() {
 
   const [transcript, setTranscript]                     = useState('')
   const [note, setNote]                                 = useState(null)
+  // Persisted consultation status threaded into ClinicalNoteReview — the
+  // review screen derives its draft/approved state from this value (from
+  // GET /api/consultations/:id), never from the note payload or localStorage.
+  const [activeConsultationStatus, setActiveConsultationStatus] = useState('draft')
   const [isDemo, setIsDemo]                             = useState(false)
   const [bedrockFailed, setBedrockFailed]               = useState(false)
   const [activeConsultationId, setActiveConsultationId] = useState(null)
@@ -211,6 +215,7 @@ function DashboardApp() {
           const c = data.consultation
           setTranscript(c.transcript ?? '')
           setNote(c.note ?? BLANK_NOTE)
+          setActiveConsultationStatus(c.status === 'approved' ? 'approved' : 'draft')
           setBedrockFailed(false)
           setActiveConsultationId(c._id)
           setIsDemo(false)
@@ -295,6 +300,7 @@ function DashboardApp() {
       setNote(data.note)
       setBedrockFailed(false)
       setActiveConsultationId(null)
+      setActiveConsultationStatus('draft')
       setIsDemo(false)
       setPipelineStep('ready')
       await delay(500)
@@ -315,6 +321,7 @@ function DashboardApp() {
     setNote(BLANK_NOTE)
     setBedrockFailed(true)
     setActiveConsultationId(null)
+    setActiveConsultationStatus('draft')
     setIsDemo(false)
     openReview()
   }
@@ -334,6 +341,7 @@ function DashboardApp() {
     setNote(DEMO_NOTE)
     setBedrockFailed(false)
     setActiveConsultationId(null)
+    setActiveConsultationStatus('draft')
     setIsDemo(true)
     setDetectedLanguages([])
     setSpeakerUtterances([])
@@ -349,6 +357,7 @@ function DashboardApp() {
       const c = data.consultation
       setTranscript(c.transcript ?? '')
       setNote(c.note ?? BLANK_NOTE)
+      setActiveConsultationStatus(c.status === 'approved' ? 'approved' : 'draft')
       setBedrockFailed(false)
       setActiveConsultationId(c._id)
       setIsDemo(false)
@@ -367,6 +376,7 @@ function DashboardApp() {
     setNote(null)
     setBedrockFailed(false)
     setActiveConsultationId(null)
+    setActiveConsultationStatus('draft')
     setIsDemo(false)
     setDetectedLanguages([])
     setSpeakerUtterances([])
@@ -476,6 +486,7 @@ function DashboardApp() {
             speakerUtterances={speakerUtterances}
             initialSpeakerRoleMapping={speakerRoleMapping}
             initialConsultationId={activeConsultationId}
+            initialStatus={activeConsultationStatus}
             patientId={activePatientId}
             patientName={activePatientName}
             consentEventId={consentEventId}

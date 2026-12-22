@@ -15,15 +15,13 @@
  *   E4.  An empty raw array produces an empty normalized array
  *   E5.  lab_tests_not_applicable is never set by the normalizer (AI output)
  *
- *  Approval gate — POST /api/consultations (createConsultation)
- *   G1.  Approving with at least one lab test passes the gate → 201
- *   G2.  Approving with lab_tests_not_applicable: true passes the gate → 201
- *   G3.  Approving with empty list AND no not_applicable flag → 400
- *   G4.  Approving with empty list AND lab_tests_not_applicable: false → 400
- *   G5.  Approving with empty list AND lab_tests_not_applicable: null → 400
+ *  Creation path — premature-approval regression (POST always drafts)
+ *   G1.  POST with status "approved" is ignored — draft persisted with no
+ *        approval metadata and no doctor-snapshot fetch
+ *   G2.  POST with unresolved lab tests + status "approved" → still a draft (201)
  *   G6.  Saving as draft with unresolved lab tests section → 201 (draft allowed)
  *
- *  Approval gate — PUT /api/consultations/:id (updateConsultation)
+ *  Approval gate — PUT /api/consultations/:id (the ONLY authorized approval path)
  *   U1.  Transitioning draft→approved with tests passes gate → 200
  *   U2.  Transitioning draft→approved with not_applicable:true passes gate → 200
  *   U3.  Transitioning draft→approved with empty+no flag → 400
@@ -234,75 +232,59 @@ describe('E. Extraction — normalizeNote includes lab_tests_recommended', () =>
 // G — Approval gate: POST /api/consultations (createConsultation)
 // ===========================================================================
 
-describe('G. Approval gate — POST /api/consultations', () => {
+describe('G. Creation path — consultations are always drafts (premature-approval fix)', () => {
 
   beforeEach(() => {
     Patient.findOne.mockReturnValue(makePatient());
   });
 
-  test('G1. approving with at least one lab test passes gate → 201', async () => {
-    Consultation.create.mockResolvedValueOnce({
-      _id: { toString: () => CID_1 }, userId: ID_A, status: 'approved',
-      note: makeNote({ lab_tests_recommended: ['CBC'] }),
+  test('G1. POST with status "approved" is ignored — consultation persists as draft', async () => {
+    let createdPayload = null;
+    Consultation.create.mockImplementationOnce((payload) => {
+      createdPayload = payload;
+      return Promise.resolve({
+        _id: { toString: () => CID_1 }, userId: ID_A, status: 'draft',
+        note: payload.note,
+      });
     });
 
     const res = await request(app)
       .post('/api/consultations')
       .set('Authorization', `Bearer ${TOKEN_A}`)
-      .send({ patientId: PID_1, status: 'approved', note: makeNote({ lab_tests_recommended: ['CBC'] }) });
+      .send({
+        patientId: PID_1,
+        status:   'approved',   // must NOT be honoured on creation
+        note:     makeNote({ lab_tests_recommended: ['CBC'] }),
+      });
 
     expect(res.status).toBe(201);
+    expect(createdPayload.status).toBe('draft');
+    expect(createdPayload.approvedAt).toBeNull();
+    expect(createdPayload.approvedBy).toBeNull();
+    expect(createdPayload).not.toHaveProperty('doctorSnapshot');
+    // Approval-only side effects (doctor snapshot fetch) never run on create.
+    expect(User.findById).not.toHaveBeenCalled();
   });
 
-  test('G2. approving with lab_tests_not_applicable: true passes gate → 201', async () => {
-    const noteNA = makeNote({ lab_tests_recommended: [], lab_tests_not_applicable: true });
-    Consultation.create.mockResolvedValueOnce({
-      _id: { toString: () => CID_1 }, userId: ID_A, status: 'approved',
-      note: noteNA,
+  test('G2. POST with unresolved lab tests AND status "approved" still creates a draft → 201', async () => {
+    // The lab-tests resolution gate belongs to the explicit approval PUT —
+    // creation must never reject (and never approve) an unresolved note.
+    let createdPayload = null;
+    Consultation.create.mockImplementationOnce((payload) => {
+      createdPayload = payload;
+      return Promise.resolve({
+        _id: { toString: () => CID_1 }, userId: ID_A, status: 'draft', note: payload.note,
+      });
     });
 
+    const unresolved = makeNote({ lab_tests_recommended: [], lab_tests_not_applicable: null });
     const res = await request(app)
       .post('/api/consultations')
       .set('Authorization', `Bearer ${TOKEN_A}`)
-      .send({ patientId: PID_1, status: 'approved', note: noteNA });
+      .send({ patientId: PID_1, status: 'approved', note: unresolved });
 
     expect(res.status).toBe(201);
-  });
-
-  test('G3. approving with empty list AND no not_applicable → 400', async () => {
-    const noteUnresolved = makeNote({ lab_tests_recommended: [], lab_tests_not_applicable: null });
-
-    const res = await request(app)
-      .post('/api/consultations')
-      .set('Authorization', `Bearer ${TOKEN_A}`)
-      .send({ patientId: PID_1, status: 'approved', note: noteUnresolved });
-
-    expect(res.status).toBe(400);
-    expect(res.body.message).toMatch(/lab tests/i);
-  });
-
-  test('G4. approving with empty list AND lab_tests_not_applicable: false → 400', async () => {
-    const noteUnresolved = makeNote({ lab_tests_recommended: [], lab_tests_not_applicable: false });
-
-    const res = await request(app)
-      .post('/api/consultations')
-      .set('Authorization', `Bearer ${TOKEN_A}`)
-      .send({ patientId: PID_1, status: 'approved', note: noteUnresolved });
-
-    expect(res.status).toBe(400);
-    expect(res.body.message).toMatch(/lab tests/i);
-  });
-
-  test('G5. approving with empty list AND lab_tests_not_applicable: null → 400', async () => {
-    const noteUnresolved = makeNote({ lab_tests_recommended: [], lab_tests_not_applicable: null });
-
-    const res = await request(app)
-      .post('/api/consultations')
-      .set('Authorization', `Bearer ${TOKEN_A}`)
-      .send({ patientId: PID_1, status: 'approved', note: noteUnresolved });
-
-    expect(res.status).toBe(400);
-    expect(res.body.message).toMatch(/lab tests/i);
+    expect(createdPayload.status).toBe('draft');
   });
 
   test('G6. saving as draft with unresolved lab tests → 201 (draft gate not enforced)', async () => {
