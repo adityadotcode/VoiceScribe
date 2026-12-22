@@ -6225,3 +6225,73 @@
 .portal-doctor-map-link a:hover {
   color: var(--brand-hover);
 }
+
+/* ============================================================
+   Lab tests recommended — ClinicalNoteReview section
+   Prefix: cnr-lab-*, cnr-fieldset--lab-tests
+   ============================================================ */
+
+/* Unresolved state: yellow border to draw attention */
+.cnr-fieldset--lab-tests {
+  border-color: var(--border);
+}
+.cnr-fieldset--unresolved {
+  border-color: #d97706;
+  background: #fffbeb;
+}
+[data-theme="dark"] .cnr-fieldset--unresolved {
+  background: rgba(217, 119, 6, 0.08);
+}
+
+/* Legend label */
+.cnr-legend--lab-tests {
+  font-weight: 700;
+}
+.cnr-lab-required {
+  font-size: 11px;
+  font-weight: 400;
+  color: #d97706;
+}
+
+/* Not-applicable checkbox row */
+.cnr-lab-na-label {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text);
+  cursor: pointer;
+  padding: 4px 0 8px;
+  user-select: none;
+}
+.cnr-lab-na-label.is-selected {
+  color: var(--brand);
+  font-weight: 600;
+}
+.cnr-lab-na-checkbox {
+  margin-top: 2px;
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  cursor: pointer;
+  accent-color: var(--brand);
+}
+
+/* Wrapper around the test list */
+.cnr-lab-list-wrapper {
+  margin-top: 4px;
+}
+
+/* Empty state hint specific to lab tests */
+.cnr-lab-empty {
+  font-size: 12px;
+  color: #d97706;
+  font-style: italic;
+}
+
+/* Not-applicable confirmed (read-only approved state) */
+.cnr-lab-na-confirmed {
+  font-size: 13px;
+  color: var(--green, #16a34a);
+  margin: 6px 0 0;
+}

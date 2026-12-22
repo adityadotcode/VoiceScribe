@@ -122,6 +122,10 @@ function CorrectionEditor({ sourceNote, sourceId, patientId, onCancel, onSuccess
       symptoms:              (sourceNote?.symptoms             ?? []).join(', '),
       observations:          (sourceNote?.observations         ?? []).join(', '),
       medications_mentioned: (sourceNote?.medications_mentioned ?? []).join(', '),
+      // Lab tests — preserved as comma-joined string for textarea editing,
+      // re-split on submit; not-applicable flag preserved as-is.
+      lab_tests_recommended:    (sourceNote?.lab_tests_recommended ?? []).join(', '),
+      lab_tests_not_applicable: sourceNote?.lab_tests_not_applicable ?? null,
     }
   );
 
@@ -799,6 +803,15 @@ export default function ConsultationDetailPage() {
           <ListField label="Symptoms"               items={note.symptoms} />
           <ListField label="Observations"           items={note.observations} />
           <ListField label="Medications mentioned"  items={note.medications_mentioned} />
+          <ListField label="Lab tests recommended" items={note.lab_tests_recommended} />
+          {note.lab_tests_not_applicable === true && (
+            <div className="cd-field-row">
+              <dt className="cd-field-label">Lab tests</dt>
+              <dd className="cd-field-value cd-field-value--na">
+                Not applicable — confirmed by doctor
+              </dd>
+            </div>
+          )}
           <ListField label="Missing information"    items={note.missing_information} />
           <ListField label="Uncertain fields"       items={note.uncertain_fields} />
         </dl>

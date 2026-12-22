@@ -69,6 +69,15 @@ function noteReducer(state, action) {
       return { ...state, [action.field]: state[action.field].filter((_, i) => i !== action.index) }
     case 'RESET':
       return action.note
+    // ── Lab tests ───────────────────────────────────────────────────────
+    case 'SET_LAB_TESTS_NOT_APPLICABLE':
+      // Setting not-applicable clears any existing test list to prevent
+      // contradictory state (cannot have tests AND not-applicable = true).
+      return {
+        ...state,
+        lab_tests_not_applicable: action.value,
+        lab_tests_recommended:    action.value ? [] : state.lab_tests_recommended,
+      }
     default:
       return state
   }
@@ -163,6 +172,138 @@ function EditableList({ label, fieldKey, items, dispatch, evidenceMap, disabled 
         >+ Add item</button>
       )}
     </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// LabTestsSection
+// ---------------------------------------------------------------------------
+/**
+ * Editable section for "Lab tests recommended".
+ *
+ * State model (matches NoteSchema):
+ *   lab_tests_recommended    — string array of explicit test orders
+ *   lab_tests_not_applicable — boolean; true means doctor confirmed N/A
+ *
+ * The two states are mutually exclusive:
+ *   • Selecting "Not applicable" clears the test list (via SET_LAB_TESTS_NOT_APPLICABLE).
+ *   • Adding a test implicitly deselects "Not applicable" via SET_FIELD on the array.
+ *   • Both empty list AND false/null not_applicable = unresolved (approval blocked).
+ *
+ * When disabled (note is approved) the section is read-only.
+ */
+function LabTestsSection({ noteState, dispatch, disabled }) {
+  const tests         = noteState.lab_tests_recommended    ?? []
+  const notApplicable = noteState.lab_tests_not_applicable === true
+
+  const isResolved = tests.length > 0 || notApplicable
+  const isUnresolved = !isResolved
+
+  function handleNotApplicableToggle() {
+    // If already not-applicable, un-select it (back to unresolved).
+    dispatch({ type: 'SET_LAB_TESTS_NOT_APPLICABLE', value: !notApplicable })
+  }
+
+  function handleAddTest() {
+    // Adding a test implicitly deselects not-applicable.
+    if (notApplicable) {
+      dispatch({ type: 'SET_LAB_TESTS_NOT_APPLICABLE', value: false })
+    }
+    dispatch({ type: 'ADD_ARRAY_ITEM', field: 'lab_tests_recommended' })
+  }
+
+  return (
+    <fieldset
+      className={`cnr-fieldset cnr-fieldset--lab-tests${isUnresolved && !disabled ? ' cnr-fieldset--unresolved' : ''}`}
+      aria-label="Lab tests recommended"
+    >
+      <legend className="cnr-legend cnr-legend--lab-tests">
+        🧪 Lab tests recommended
+        {!disabled && isUnresolved && (
+          <span className="cnr-lab-required" aria-hidden="true"> — resolve before approving</span>
+        )}
+      </legend>
+
+      {/* Not-applicable toggle */}
+      <label className={`cnr-lab-na-label${notApplicable ? ' is-selected' : ''}`}>
+        <input
+          type="checkbox"
+          className="cnr-lab-na-checkbox"
+          checked={notApplicable}
+          onChange={handleNotApplicableToggle}
+          disabled={disabled}
+          aria-label="Not applicable — no lab tests recommended for this consultation"
+        />
+        <span>Not applicable — no lab tests recommended for this consultation</span>
+      </label>
+
+      {/* Test list — hidden when not-applicable is selected */}
+      {!notApplicable && (
+        <div className="cnr-lab-list-wrapper">
+          {tests.length === 0 && !disabled && (
+            <p className="cnr-empty cnr-lab-empty">
+              No tests added. Add a recommended test or select "Not applicable" above.
+            </p>
+          )}
+          {tests.length === 0 && disabled && (
+            <p className="cnr-empty">None recorded</p>
+          )}
+          <ul className="cnr-list">
+            {tests.map((item, idx) => (
+              <li key={idx} className="cnr-list-item">
+                <div className="cnr-list-row">
+                  <input
+                    className="cnr-input cnr-list-input"
+                    type="text"
+                    value={item}
+                    aria-label={`Lab test ${idx + 1}`}
+                    disabled={disabled}
+                    onChange={(e) =>
+                      dispatch({
+                        type: 'SET_ARRAY_ITEM',
+                        field: 'lab_tests_recommended',
+                        index: idx,
+                        value: e.target.value,
+                      })
+                    }
+                  />
+                  {!disabled && (
+                    <button
+                      type="button"
+                      className="cnr-icon-btn cnr-remove-btn"
+                      aria-label={`Remove lab test ${item || idx + 1}`}
+                      onClick={() =>
+                        dispatch({
+                          type: 'REMOVE_ARRAY_ITEM',
+                          field: 'lab_tests_recommended',
+                          index: idx,
+                        })
+                      }
+                    >✕</button>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
+          {!disabled && (
+            <button
+              type="button"
+              className="cnr-add-btn"
+              onClick={handleAddTest}
+            >
+              + Add lab test
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Approved read-only: not-applicable was confirmed */}
+      {disabled && notApplicable && (
+        <p className="cnr-lab-na-confirmed">
+          <span aria-hidden="true">✓</span> Not applicable confirmed by doctor.
+        </p>
+      )}
+    </fieldset>
   )
 }
 
@@ -645,6 +786,14 @@ function ClinicalNoteReview({
       return
     }
 
+    // Lab tests section must be explicitly resolved before approving.
+    const hasLabTests      = Array.isArray(noteState.lab_tests_recommended) && noteState.lab_tests_recommended.some(t => t.trim())
+    const labNotApplicable = noteState.lab_tests_not_applicable === true
+    if (!hasLabTests && !labNotApplicable) {
+      setValidationError('Lab tests: add at least one recommended test or select "Not applicable" before approving.')
+      return
+    }
+
     // New consultations require a patientId (Phase 3B.2B).
     if (!consultationId && !patientId) {
       setValidationError('No patient selected. Go back and select a patient before approving.')
@@ -818,6 +967,13 @@ function ClinicalNoteReview({
               placeholder="Follow-up instructions stated in the consultation"
               disabled={isApproved} />
           </fieldset>
+
+          {/* Lab tests recommended */}
+          <LabTestsSection
+            noteState={noteState}
+            dispatch={dispatch}
+            disabled={isApproved}
+          />
 
           {/* Quality flags */}
           <fieldset className="cnr-fieldset cnr-fieldset--flags">
